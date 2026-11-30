@@ -759,6 +759,21 @@ st.markdown("""<style>
   [class*="st-key-cab_"] [data-testid="stWidgetLabel"] { margin-bottom:0.05rem; min-height:1.15rem; }
   [class*="st-key-cab_"] [data-baseweb="select"] > div { min-height:2.3rem; }
   .ruta-cab { font-size:0.82rem; color:#374151; }
+  /* Rubro: botón desplegable con casillas, con la misma apariencia de las demás listas */
+  .lbl-pop { font-size:0.875rem; color:rgb(49,51,63); margin:0 0 0.05rem; min-height:1.15rem; line-height:1.4; }
+  .lbl-pop.off { color:rgba(49,51,63,0.4); }
+  [class*="st-key-cab_"] [data-testid="stPopover"], [class*="st-key-cab_"] [data-testid="stPopover"] > div {
+        width:100% !important; }
+  [class*="st-key-cab_"] [data-testid="stPopover"] button {
+        width:100% !important; justify-content:space-between !important; text-align:left; min-height:2.5rem;
+        border-radius:0.5rem; background:rgb(240,242,246); border:1px solid transparent; font-weight:400;
+        padding-left:0.75rem; }
+  [class*="st-key-cab_"] [data-testid="stPopover"] button > div { width:100%; display:flex;
+        justify-content:space-between; align-items:center; }
+  [class*="st-key-cab_"] [data-testid="stPopover"] button p { overflow:hidden; text-overflow:ellipsis;
+        white-space:nowrap; }
+  [data-testid="stPopoverBody"] { min-width:340px; max-height:420px; overflow-y:auto; }
+  [data-testid="stPopoverBody"] [data-testid="stCheckbox"] { margin-bottom:-0.45rem; }
   /* Tablas de costo unitario: Rubro, Gasto total y % del gasto quedan fijas al desplazarse a la derecha */
   :is(.tcu,.tck,.ttm,.tviv) table { border-collapse:separate !important; border-spacing:0 !important; }
   :is(.tcu,.tck) :is(th,td):nth-child(-n+3) { position:sticky; z-index:2; box-sizing:border-box; }
@@ -819,14 +834,35 @@ def control_columnas(lugar, key, solo_anio=False):
 COLS_CAB = [0.85, 1, 1, 1, 1, 1.6]
 
 
+def _marcar_rubros(k_, ops, valor):
+    for o in ops:
+        st.session_state[f"{k_}|{o}"] = valor
+
+
 def elegir_nivel(lugar, nom, campo, ops, key, libre, ayuda_libre="Elija el nivel de arriba primero"):
     """Selector de un nivel del recorrido. Devuelve la lista elegida ([] = Todos).
-    Rubro admite varios (ej. armar el 'mantenimiento' con fertilización, malezas, fitosanitario…)."""
+    Rubro admite varios (ej. armar el 'mantenimiento' con fertilización, malezas, fitosanitario…): se abre un
+    desplegable con casillas de verificación y el botón solo muestra el resumen (Todos / el rubro / N rubros)."""
     if campo == "rubro":
-        return lugar.multiselect(nom, ops, key=key + "_m", disabled=libre, placeholder="Todos",
-                                 help=ayuda_libre if libre else
-                                 "Puede elegir varios rubros: la tabla los muestra uno por fila y el TOTAL es el "
-                                 "costo de la selección junta (ej. todos los rubros de mantenimiento).")
+        k_ = key + "_chk"
+        elegidos = [] if libre else [o for o in ops if st.session_state.get(f"{k_}|{o}", False)]
+        resumen = ("Todos" if not elegidos else elegidos[0] if len(elegidos) == 1
+                   else f"{len(elegidos)} rubros elegidos")
+        lugar.markdown(f"<div class='lbl-pop{' off' if libre else ''}'>{nom}</div>", unsafe_allow_html=True)
+        caja = lugar.popover(resumen, disabled=libre, width="stretch",
+                             help=ayuda_libre if libre else
+                             "Marque uno o varios rubros: la tabla los muestra uno por fila y el TOTAL es el costo "
+                             "de la selección junta (ej. todos los rubros de mantenimiento). Sin marcar = Todos.")
+        with caja:
+            b1, b2 = st.columns(2)
+            b1.button("✔ Marcar todos", key=k_ + "|todos", on_click=_marcar_rubros, args=(k_, ops, True),
+                      width="stretch")
+            b2.button("✖ Limpiar", key=k_ + "|limpiar", on_click=_marcar_rubros, args=(k_, ops, False),
+                      width="stretch")
+            cols_ = st.columns(2) if len(ops) > 10 else [st.container()]
+            for i_, o in enumerate(ops):
+                cols_[i_ % len(cols_)].checkbox(str(o), key=f"{k_}|{o}")
+        return elegidos
     v = lugar.selectbox(nom, ["Todos"] + ops, key=key, disabled=libre, help=ayuda_libre if libre else None)
     return [] if v == "Todos" else [v]
 
