@@ -1777,6 +1777,24 @@ def mostrar_cu_kahai(lugar_tit=None):
     for c_ in ["detalle", "descripcion"]:
         k[c_] = k[c_].replace("", "(sin dato)")
     k["lote"] = k["planta"].str.upper().replace("", "(sin lote)")
+    # ASIGNACION del consolidado (columna ubicacion): HM_Cumaral, HM_Cumaral_MME, MPB, Vivero21…
+    k["asig"] = (k["ubicacion"].fillna("").astype(str).str.strip() if "ubicacion" in k.columns
+                 else pd.Series("", index=k.index)).replace({"": "(sin asignación)", "(sin dato)": "(sin asignación)",
+                                                             "nan": "(sin asignación)", "None": "(sin asignación)"})
+    # "Ver por asignación": en CULTIVO cada asignación de bloque se divide por los kg / árboles de SU bloque
+    # (hoja CULTIVO_LOTES): HM_Cumaral -> HM, HM_Cumaral_MME -> MME, MPB -> MPB. Lo demás sigue con su lote (PLANTA).
+    asig_on = st.session_state.get("kcu_por_asig", False)
+    BLOQUE_DE_ASIG = {"HM_CUMARAL": "HM", "HM_CUMARAL_MME": "MME", "MPB": "MPB"}
+    if asig_on:
+        bl_ = k["asig"].str.upper().map(BLOQUE_DE_ASIG)
+        m_ = (k["ceco"].str.upper() == "CULTIVO") & bl_.notna()
+        k.loc[m_, "lote"] = bl_[m_]
+    # lotes "reales" (con kg / árboles propios) y cómo se abre un lote en bloques, sin contar dos veces
+    REALES = {"HM", "MME", "MPB", "PTO GAITAN"} if asig_on else set(LOTES_REALES_KAHAI)
+    EXPANDE = {"CUMARAL": {"HM", "MME"}, "RESTREPO": {"MPB"}} if asig_on else {}
+
+    def expandir(lotes_):
+        return set().union(*[EXPANDE.get(l_, {l_}) for l_ in lotes_]) if lotes_ else set()
 
     # ---- Divisores
     dv = F.leer_tabla("kahai_divisores")
@@ -1791,6 +1809,11 @@ def mostrar_cu_kahai(lugar_tit=None):
         sm = cl.groupby(["lote", "anio"])[["arboles", "kg"]].sum(min_count=1)
         arb = {(l_, int(a_)): v_ for (l_, a_), v_ in sm["arboles"].items() if pd.notna(v_) and v_ > 0}
         kgl = {(l_, int(a_)): v_ for (l_, a_), v_ in sm["kg"].items() if pd.notna(v_) and v_ > 0}
+        if "bloque" in cl.columns:          # también por bloque (HM, MME, MPB) para "Ver por asignación"
+            cl["bloque"] = cl["bloque"].fillna("").astype(str).str.strip().str.upper()
+            sb = cl[cl["bloque"] != ""].groupby(["bloque", "anio"])[["arboles", "kg"]].sum(min_count=1)
+            arb.update({(b_, int(a_)): v_ for (b_, a_), v_ in sb["arboles"].items() if pd.notna(v_) and v_ > 0})
+            kgl.update({(b_, int(a_)): v_ for (b_, a_), v_ in sb["kg"].items() if pd.notna(v_) and v_ > 0})
     vv = F.leer_tabla("kahai_vivero")
     plantas = {int(a_): v_ for a_, v_ in zip(vv.get("anio", []), pd.to_numeric(vv.get("plantas", pd.Series(dtype=float)),
                                                                             errors="coerce")) if pd.notna(v_) and v_ > 0} \
@@ -1850,10 +1873,10 @@ def mostrar_cu_kahai(lugar_tit=None):
     def kg_tabla(a):
         if a not in _kg_tabla:
             b_a = base[(base["anio"] == a) & base["bolsa"].map(lambda b_: bool(b_) and b_[0] == "kg_lote")]
-            lotes_a = set(b_a["lote"])
-            if lotes_a - LOTES_REALES_KAHAI:            # hay gasto general de cosecha: todos los lotes
-                lotes_a = set(LOTES_REALES_KAHAI)
-            _kg_tabla[a] = sum(kgl.get((l_, a), 0) for l_ in lotes_a & LOTES_REALES_KAHAI)
+            lotes_a = expandir(set(b_a["lote"]))
+            if lotes_a - REALES:            # hay gasto general de cosecha: todos los lotes
+                lotes_a = set(REALES)
+            _kg_tabla[a] = sum(kgl.get((l_, a), 0) for l_ in lotes_a & REALES)
         return _kg_tabla[a]
 
     def costo_y_etiqueta(sub):
@@ -1889,9 +1912,9 @@ def mostrar_cu_kahai(lugar_tit=None):
             # Cultivo: cada lote real usa sus kg / árboles; lo que no es lote (Villavicencio, sin lote) se reparte
             # entre los kg / árboles de TODOS los lotes del año. Así todas las filas del año usan el mismo divisor.
             mapa = kgl if "kg_lote" in tipos_b else arb
-            lotes_c = {b_[1] for b_ in con["bolsa"] if b_}
-            reales = lotes_c & LOTES_REALES_KAHAI
-            general = bool(lotes_c - LOTES_REALES_KAHAI)
+            lotes_c = expandir({b_[1] for b_ in con["bolsa"] if b_})
+            reales = lotes_c & REALES
+            general = bool(lotes_c - REALES)
             con_dato = {l_ for l_ in reales if mapa.get((l_, a))}
             faltan_l = sorted(reales - con_dato)
             if "kg_lote" in tipos_b and (por != "lote" or len(reales) > 1) and faltan_l and con_dato:
@@ -1899,7 +1922,7 @@ def mostrar_cu_kahai(lugar_tit=None):
                 # del año, sin nota. En "Ver por lote" ese lote sí muestra "sin dato".
                 general, faltan_l = True, []
             d_lotes = sum(mapa[(l_, a)] for l_ in con_dato)
-            d_todos = sum(mapa.get((l_, a), 0) for l_ in LOTES_REALES_KAHAI)
+            d_todos = sum(mapa.get((l_, a), 0) for l_ in REALES)
             d_ = max(d_lotes, d_todos if general else 0)
             # Cosecha: cada cosecha va aparte (Wal, 27/11/2026): CUMARAL (HM + MME + POTRE), RESTREPO (MPB) y
             # PTO GAITAN. Cada fila se divide SOLO por los kg de los lotes donde está su gasto ese año
@@ -1943,13 +1966,28 @@ def mostrar_cu_kahai(lugar_tit=None):
             if len(sel) > 1:
                 multi_k = (nom, campo)
     ver, por = multi_k or (NIV[len(elegidos)] if len(elegidos) < len(NIV) else ("Lote", "lote"))
-    r1, r2 = cab_k.columns([4, 1.2], vertical_alignment="center")
+    r1, r2, r3 = cab_k.columns([3.4, 1.2, 1.45], vertical_alignment="center")
+    if st.session_state.get("kcu_por_asig"):
+        ver_txt = "Asignación"
+    elif st.session_state.get("kcu_por_lote") and por != "lote":
+        ver_txt = "Lote"
+    else:
+        ver_txt = ver
     r1.markdown(f'<div class="ruta-cab">📍 <b>{" › ".join(["KAHAI"] + elegidos)}'
-                f'</b> &nbsp;·&nbsp; filas por <b>{ver}</b></div>', unsafe_allow_html=True)
-    if por != "lote" and r2.toggle("📍 Ver por lote", key="kcu_por_lote",
+                f'</b> &nbsp;·&nbsp; filas por <b>{ver_txt}</b></div>', unsafe_allow_html=True)
+    def _solo_una(este, otro):
+        if st.session_state.get(este):
+            st.session_state[otro] = False
+    if por != "lote" and r2.toggle("📍 Ver por lote", key="kcu_por_lote", on_change=_solo_una,
+                                   args=("kcu_por_lote", "kcu_por_asig"),
                                    help="Filas por lote (PLANTA), ordenadas del más caro al más barato, con su "
                                         "diferencia contra el promedio de los lotes."):
         ver, por = "Lote", "lote"
+    if r3.toggle("🏷️ Ver por asignación", key="kcu_por_asig", on_change=_solo_una,
+                 args=("kcu_por_asig", "kcu_por_lote"),
+                 help="Filas por ASIGNACION del consolidado (HM_Cumaral, HM_Cumaral_MME, MPB, Vivero21…). En cultivo, "
+                      "cada bloque se divide por SUS kg / árboles (HM, MME o MPB de la hoja CULTIVO_LOTES)."):
+        ver, por = "Asignación", "asig"
     anios_t = sorted(base["anio"].unique())
     if len(anios_t) >= 2:
         ka1, ka2 = cols_n[-1].select_slider("Años", options=anios_t, format_func=etq_anio,
