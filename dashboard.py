@@ -843,7 +843,18 @@ PLURAL = {"Empresa": "empresas", "CECO": "CECO", "Rubro": "rubros", "Detalle": "
           "Descripción": "descripciones", "Lote": "lotes", "Actividad": "actividades", "Tercero": "terceros"}
 
 
-def elegir_nivel(lugar, nom, campo, ops, key, libre, ayuda_libre="Elija el nivel de arriba primero"):
+FILAS_TM = ["ubic", "actividad", "tercero", "bloque"]       # dimensiones por las que se pueden abrir las filas
+
+
+def _filas_unica(campo):
+    """Solo una dimensión abre las filas a la vez: al encender una, se apagan las demás."""
+    if st.session_state.get(f"tm_filas|{campo}"):
+        for c_ in FILAS_TM:
+            if c_ != campo:
+                st.session_state[f"tm_filas|{c_}"] = False
+
+
+def elegir_nivel(lugar, nom, campo, ops, key, libre, ayuda_libre="Elija el nivel de arriba primero", filas=False):
     """Selector de un nivel del recorrido (Empresa, CECO, Rubro, Detalle, Descripción). Devuelve la lista elegida
     ([] = Todos). Es un desplegable con casillas de verificación: el botón solo muestra el resumen
     (Todos / el elegido / N elegidos). Se pueden marcar varios (ej. armar el 'mantenimiento' con varios rubros):
@@ -852,12 +863,20 @@ def elegir_nivel(lugar, nom, campo, ops, key, libre, ayuda_libre="Elija el nivel
     elegidos = [] if libre else [o for o in ops if st.session_state.get(f"{k_}|{o}", False)]
     resumen = ("Todos" if not elegidos else str(elegidos[0]) if len(elegidos) == 1
                else f"{len(elegidos)} {PLURAL.get(nom, 'elegidos')} elegidos")
+    if filas and st.session_state.get(f"tm_filas|{campo}"):
+        resumen += "  ·  ☰ filas"
     lugar.markdown(f"<div class='lbl-pop{' off' if libre else ''}'>{nom}</div>", unsafe_allow_html=True)
     caja = lugar.popover(resumen, disabled=libre, width="stretch",
                          help=ayuda_libre if libre else
                          f"Marque uno o varios: con uno solo puede seguir bajando de nivel; con varios, la tabla los "
                          f"muestra uno por fila y el TOTAL es la selección junta. Sin marcar = Todos.")
     with caja:
+        if filas:      # además de filtrar, este desplegable puede abrir las filas de la tabla
+            st.toggle(f"☰ Ver las filas por {nom.lower()}", key=f"tm_filas|{campo}", on_change=_filas_unica,
+                      args=(campo,), help=f"La tabla muestra una fila por cada {nom.lower()} (con las casillas de abajo "
+                                          f"puede además limitar cuáles).")
+            st.markdown("<hr style='margin:0.1rem 0 0.2rem;border:none;border-top:1px solid #E5E7EB'>",
+                        unsafe_allow_html=True)
         mostrar = list(ops)
         if len(ops) > 30:      # listas largas (terceros, actividades): buscador y las 60 de más gasto
             q_ = st.text_input("🔎 Buscar", key=k_ + "|buscar", placeholder="escriba parte del nombre…",
@@ -934,28 +953,28 @@ with pest[1]:
         sig = multi_t or (NIV_TM[len(elegidos_t)] if len(elegidos_t) < len(NIV_TM) else ("Ubicación / Lote", "ubic"))
         # Filtros adicionales (a cualquier nivel): Lote, Actividad y Tercero, con el mismo desplegable de casillas
         fx = st.columns(COLS_CAB, vertical_alignment="top")
-        fx[0].markdown("<div class='lbl-pop'>&nbsp;</div><div style='font-size:0.8rem;color:#6B7280;"
-                       "padding-top:0.55rem'>Filtrar también por</div>", unsafe_allow_html=True)
+        fx[0].markdown("<div class='lbl-pop'>&nbsp;</div><div style='font-size:0.78rem;color:#6B7280;"
+                       "padding-top:0.35rem;line-height:1.25'>Filtrar o abrir filas por</div>", unsafe_allow_html=True)
         filtros_txt = []
         for j_, (nom_f, campo_f) in enumerate([("Lote", "ubic"), ("Actividad", "actividad"), ("Tercero", "tercero")]):
             ops_f = (base_t.assign(_c=base_t[campo_f].replace("", np.nan)).dropna(subset=["_c"]).groupby("_c")["valor"]
                      .sum().sort_values(ascending=False).index.tolist())
-            sel_f = elegir_nivel(fx[j_ + 1], nom_f, campo_f, ops_f, f"tm_f_{'_'.join(elegidos_t)}_{campo_f}", False)
+            sel_f = elegir_nivel(fx[j_ + 1], nom_f, campo_f, ops_f, f"tm_f_{'_'.join(elegidos_t)}_{campo_f}", False,
+                                 filas=True)
             if sel_f:
                 base_t = base_t[base_t[campo_f].isin(sel_f)]
                 filtros_txt.append(f"{nom_f}: {texto_seleccion(sel_f, nom_f)}")
-        ABRIR = {"Siguiente nivel": sig, "Lote": ("Ubicación / Lote", "ubic"), "Actividad": ("Actividad", "actividad"),
-                 "Tercero": ("Tercero", "tercero"), "Mano de obra": ("Mano de obra / otros", "bloque")}
-        r1, r2, r3 = st.columns([1.5, 3.0, 1.5], vertical_alignment="center")
+        DIMS = {"ubic": ("Ubicación / Lote", "ubic"), "actividad": ("Actividad", "actividad"),
+                "tercero": ("Tercero", "tercero"), "bloque": ("Mano de obra / otros", "bloque")}
+        r1, r2, r3 = st.columns([3.0, 1.5, 1.5], vertical_alignment="center")
         unidad = r3.segmented_control("Cifras en", ["Millones", "Miles", "Pesos"], default="Millones", key="tm_unidad",
                                       label_visibility="collapsed",
                                       help="Millones para la vista gerencial; Miles o Pesos para cuadrar contra la contabilidad."
                                       ) or "Millones"
-        abrir = r2.segmented_control("Abrir por", list(ABRIR), default="Siguiente nivel", key="tm_abrir2",
-                                     label_visibility="collapsed",
-                                     help="Cómo abrir las filas: el siguiente nivel (CECO › Rubro › Detalle › Descripción), "
-                                          "por lote, actividad, tercero, o mano de obra contra otros costos.") or "Siguiente nivel"
-        ver_t, por_t = ABRIR[abrir]
+        r2.toggle("👷 Mano de obra vs otros", key="tm_filas|bloque", on_change=_filas_unica, args=("bloque",),
+                  help="Filas: mano de obra (nómina, servicios de personal) contra los demás costos.")
+        activa = next((c_ for c_ in FILAS_TM if st.session_state.get(f"tm_filas|{c_}")), None)
+        ver_t, por_t = DIMS[activa] if activa else sig
         ruta_t = " › ".join([titulo_vista] + elegidos_t) + "".join(f" · {f_}" for f_ in filtros_txt)
         r1.markdown(f'<div class="ruta-cab">📍 <b>{ruta_t}</b> &nbsp;·&nbsp; filas por '
                     f'<b>{ver_t}</b></div>', unsafe_allow_html=True)
