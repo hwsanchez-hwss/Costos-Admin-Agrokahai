@@ -834,44 +834,46 @@ def control_columnas(lugar, key, solo_anio=False):
 COLS_CAB = [0.85, 1, 1, 1, 1, 1.6]
 
 
-def _marcar_rubros(k_, ops, valor):
+def _marcar_todos(k_, ops, valor):
     for o in ops:
         st.session_state[f"{k_}|{o}"] = valor
 
 
+PLURAL = {"Empresa": "empresas", "CECO": "CECO", "Rubro": "rubros", "Detalle": "detalles",
+          "Descripción": "descripciones"}
+
+
 def elegir_nivel(lugar, nom, campo, ops, key, libre, ayuda_libre="Elija el nivel de arriba primero"):
-    """Selector de un nivel del recorrido. Devuelve la lista elegida ([] = Todos).
-    Rubro admite varios (ej. armar el 'mantenimiento' con fertilización, malezas, fitosanitario…): se abre un
-    desplegable con casillas de verificación y el botón solo muestra el resumen (Todos / el rubro / N rubros)."""
-    if campo == "rubro":
-        k_ = key + "_chk"
-        elegidos = [] if libre else [o for o in ops if st.session_state.get(f"{k_}|{o}", False)]
-        resumen = ("Todos" if not elegidos else elegidos[0] if len(elegidos) == 1
-                   else f"{len(elegidos)} rubros elegidos")
-        lugar.markdown(f"<div class='lbl-pop{' off' if libre else ''}'>{nom}</div>", unsafe_allow_html=True)
-        caja = lugar.popover(resumen, disabled=libre, width="stretch",
-                             help=ayuda_libre if libre else
-                             "Marque uno o varios rubros: la tabla los muestra uno por fila y el TOTAL es el costo "
-                             "de la selección junta (ej. todos los rubros de mantenimiento). Sin marcar = Todos.")
-        with caja:
-            b1, b2 = st.columns(2)
-            b1.button("✔ Marcar todos", key=k_ + "|todos", on_click=_marcar_rubros, args=(k_, ops, True),
-                      width="stretch")
-            b2.button("✖ Limpiar", key=k_ + "|limpiar", on_click=_marcar_rubros, args=(k_, ops, False),
-                      width="stretch")
-            cols_ = st.columns(2) if len(ops) > 10 else [st.container()]
-            for i_, o in enumerate(ops):
-                cols_[i_ % len(cols_)].checkbox(str(o), key=f"{k_}|{o}")
-        return elegidos
-    v = lugar.selectbox(nom, ["Todos"] + ops, key=key, disabled=libre, help=ayuda_libre if libre else None)
-    return [] if v == "Todos" else [v]
+    """Selector de un nivel del recorrido (Empresa, CECO, Rubro, Detalle, Descripción). Devuelve la lista elegida
+    ([] = Todos). Es un desplegable con casillas de verificación: el botón solo muestra el resumen
+    (Todos / el elegido / N elegidos). Se pueden marcar varios (ej. armar el 'mantenimiento' con varios rubros):
+    la tabla los muestra uno por fila y el TOTAL es el costo de la selección junta."""
+    k_ = key + "_chk"
+    elegidos = [] if libre else [o for o in ops if st.session_state.get(f"{k_}|{o}", False)]
+    resumen = ("Todos" if not elegidos else str(elegidos[0]) if len(elegidos) == 1
+               else f"{len(elegidos)} {PLURAL.get(nom, 'elegidos')} elegidos")
+    lugar.markdown(f"<div class='lbl-pop{' off' if libre else ''}'>{nom}</div>", unsafe_allow_html=True)
+    caja = lugar.popover(resumen, disabled=libre, width="stretch",
+                         help=ayuda_libre if libre else
+                         f"Marque uno o varios: con uno solo puede seguir bajando de nivel; con varios, la tabla los "
+                         f"muestra uno por fila y el TOTAL es la selección junta. Sin marcar = Todos.")
+    with caja:
+        b1, b2 = st.columns(2)
+        b1.button("✔ Marcar todos", key=k_ + "|todos", on_click=_marcar_todos, args=(k_, ops, True),
+                  width="stretch")
+        b2.button("✖ Limpiar", key=k_ + "|limpiar", on_click=_marcar_todos, args=(k_, ops, False),
+                  width="stretch")
+        cols_ = st.columns(2) if len(ops) > 10 else [st.container()]
+        for i_, o in enumerate(ops):
+            cols_[i_ % len(cols_)].checkbox(str(o), key=f"{k_}|{o}")
+    return elegidos
 
 
-def texto_seleccion(sel):
-    return " + ".join(sel) if len(sel) <= 4 else f"{len(sel)} rubros"
+def texto_seleccion(sel, nom="Rubro"):
+    return " + ".join(map(str, sel)) if len(sel) <= 4 else f"{len(sel)} {PLURAL.get(nom, 'elegidos')}"
 
 
-AYUDA_MULTI = "Con varios rubros elegidos, la tabla se abre por rubro. Para bajar más, deje un solo rubro."       # Columnas | CECO | Rubro | Detalle | Descripción | rango
+AYUDA_MULTI = "Con varios elegidos arriba, la tabla se abre por ese nivel. Para bajar más, deje uno solo."
 
 
 with pest[1]:
@@ -899,12 +901,13 @@ with pest[1]:
         multi_t = None
         for i, (nom, campo) in enumerate(NIV_TM):
             libre = len(elegidos_t) < i or multi_t is not None
-            ops = sorted(base_t[campo].unique().tolist()) if not libre else []
+            ops = (base_t.groupby(campo)["valor"].sum().sort_values(ascending=False).index.tolist()
+                   if not libre else [])                          # de mayor a menor gasto
             sel = elegir_nivel(cols_t[i], nom, campo, ops, f"tm_{'_'.join(elegidos_t)}_{campo}", libre,
                                AYUDA_MULTI if multi_t else "Elija el nivel de arriba primero")
             if sel and not libre:
                 base_t = base_t[base_t[campo].isin(sel)]
-                elegidos_t.append(sel[0] if len(sel) == 1 else texto_seleccion(sel))
+                elegidos_t.append(sel[0] if len(sel) == 1 else texto_seleccion(sel, nom))
                 if len(sel) > 1:
                     multi_t = (nom, campo)
         anios_tm = sorted({p_ // 100 for p_ in periodos})
@@ -1891,12 +1894,13 @@ def mostrar_cu_kahai(lugar_tit=None):
     multi_k = None
     for i, (nom, campo) in enumerate(NIV):
         libre = len(elegidos) < i or multi_k is not None
-        ops = sorted(base[campo].replace("", np.nan).dropna().unique().tolist()) if not libre else []
+        ops = (base.assign(_c=base[campo].replace("", np.nan)).dropna(subset=["_c"]).groupby("_c")["valor"].sum()
+               .sort_values(ascending=False).index.tolist() if not libre else [])    # de mayor a menor gasto
         sel = elegir_nivel(cols_n[i + 1], nom, campo, ops, f"kcu_{'_'.join(elegidos)}_{campo}", libre,
                            AYUDA_MULTI if multi_k else "Elija el nivel de arriba primero")
         if sel and not libre:
             base = base[base[campo].isin(sel)]
-            elegidos.append(sel[0] if len(sel) == 1 else texto_seleccion(sel))
+            elegidos.append(sel[0] if len(sel) == 1 else texto_seleccion(sel, nom))
             if len(sel) > 1:
                 multi_k = (nom, campo)
     ver, por = multi_k or (NIV[len(elegidos)] if len(elegidos) < len(NIV) else ("Lote", "lote"))
@@ -2256,7 +2260,7 @@ with pest[2]:
                                      AYUDA_MULTI if multi_cu else "Elija el nivel de arriba primero")
                 if sel_n and not anterior_libre:
                     base = base[base[campo_n].isin(sel_n)]
-                    elegidos_n.append(sel_n[0] if len(sel_n) == 1 else texto_seleccion(sel_n))
+                    elegidos_n.append(sel_n[0] if len(sel_n) == 1 else texto_seleccion(sel_n, nombre_n))
                     if len(sel_n) > 1:
                         multi_cu = (nombre_n, campo_n)
             # El nivel que se muestra en filas: el siguiente al último elegido (o el rubro, si se eligieron varios)
