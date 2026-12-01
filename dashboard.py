@@ -749,7 +749,7 @@ with pest[0]:
 # ===============================================================
 # 5. PESTAÑA TABLA MENSUAL (como la tabla dinámica de Excel)
 # ===============================================================
-NIVELES = {"Mano de obra / Otros": "bloque", "Prefijo actividad (AC/KC/KV)": "prefijo", "CECO": "ceco", "Rubro": "rubro", "Detalle": "detalle", "Ubicación": "ubicacion",
+NIVELES = {"Mano de obra / Otros": "bloque", "Prefijo actividad (AC/KC/KV)": "prefijo", "CECO": "ceco", "Rubro": "rubro", "Detalle": "detalle", "Asignación": "ubicacion",
            "Actividad / Notas": "actividad", "Tercero": "tercero", "Descripción": "descripcion"}
 
 # ---- Encabezado común de Tabla mensual y Costo unitario: mismo título, mismos selectores, mismo alto
@@ -840,7 +840,7 @@ def _marcar_todos(k_, ops, valor):
 
 
 PLURAL = {"Empresa": "empresas", "CECO": "CECO", "Rubro": "rubros", "Detalle": "detalles",
-          "Descripción": "descripciones", "Lote": "lotes", "Actividad": "actividades", "Tercero": "terceros"}
+          "Descripción": "descripciones", "Lote": "lotes", "Asignación": "asignaciones", "Actividad": "actividades", "Tercero": "terceros"}
 
 
 FILAS_TM = ["ubic", "actividad", "tercero", "bloque"]       # dimensiones por las que se pueden abrir las filas
@@ -950,12 +950,12 @@ with pest[1]:
                 "Meses", options=periodos, format_func=etiqueta,
                 value=((max(periodos[0], mover(mes, -11)), mes) if todos else (seleccion[0], mes) if anual
                        else (max(periodos[0], mover(mes, -11)), mes)))
-        sig = multi_t or (NIV_TM[len(elegidos_t)] if len(elegidos_t) < len(NIV_TM) else ("Ubicación / Lote", "ubic"))
+        sig = multi_t or (NIV_TM[len(elegidos_t)] if len(elegidos_t) < len(NIV_TM) else ("Asignación", "ubic"))
         # Filtros adicionales (a cualquier nivel): Lote, Actividad y Tercero, con el mismo desplegable de casillas
         # Una sola fila: ruta | Lote | Actividad | Tercero | Mano de obra | Millones/Miles/Pesos
         fx = st.columns([1.35, 1, 1, 1, 1.3, 1.35], vertical_alignment="bottom")
         filtros_txt = []
-        for j_, (nom_f, campo_f) in enumerate([("Lote", "ubic"), ("Actividad", "actividad"), ("Tercero", "tercero")]):
+        for j_, (nom_f, campo_f) in enumerate([("Asignación", "ubic"), ("Actividad", "actividad"), ("Tercero", "tercero")]):
             ops_f = (base_t.assign(_c=base_t[campo_f].replace("", np.nan)).dropna(subset=["_c"]).groupby("_c")["valor"]
                      .sum().sort_values(ascending=False).index.tolist())
             sel_f = elegir_nivel(fx[j_ + 1], nom_f, campo_f, ops_f, f"tm_f_{'_'.join(elegidos_t)}_{campo_f}", False,
@@ -963,7 +963,7 @@ with pest[1]:
             if sel_f:
                 base_t = base_t[base_t[campo_f].isin(sel_f)]
                 filtros_txt.append(f"{nom_f}: {texto_seleccion(sel_f, nom_f)}")
-        DIMS = {"ubic": ("Ubicación / Lote", "ubic"), "actividad": ("Actividad", "actividad"),
+        DIMS = {"ubic": ("Asignación", "ubic"), "actividad": ("Actividad", "actividad"),
                 "tercero": ("Tercero", "tercero"), "bloque": ("Mano de obra / otros", "bloque")}
         r1, r2, r3 = fx[0], fx[4], fx[5]
         unidad = r3.segmented_control("Cifras en", ["Millones", "Miles", "Pesos"], default="Millones", key="tm_unidad",
@@ -1066,7 +1066,7 @@ with pest[1]:
             px.columns = [etq_col(c_) for c_ in px.columns]
             px["Total"] = px.sum(axis=1)
             salida = io.BytesIO()
-            hoja = px.reset_index().rename(columns={**{c_: n_ for n_, c_ in NIV_TM}, "ubic": "Ubicación / Lote",
+            hoja = px.reset_index().rename(columns={**{c_: n_ for n_, c_ in NIV_TM}, "ubic": "Asignación",
                                                     "actividad": "Actividad"})
             with pd.ExcelWriter(salida, engine="openpyxl") as xw:
                 hoja.to_excel(xw, index=False, sheet_name="Tabla mensual")
@@ -2308,7 +2308,7 @@ with pest[2]:
             elif len(elegidos_n) < len(NIVELES):
                 ver, por = NIVELES[len(elegidos_n)]
             else:
-                ver, por = "Ubicación", "ubicacion"
+                ver, por = "Asignación", "ubicacion"
             ruta = " › ".join([titulo_vista] + elegidos_n)
             rc1, rc4, rc3, rc2 = cab_cu.columns([2.6, 1.55, 1.1, 1.3], vertical_alignment="center")
             rc4.toggle("🧭 Repartir con datos de campo", key="cu_campo", value=False,
@@ -2321,7 +2321,7 @@ with pest[2]:
                 if rc3.toggle("📍 Ver por lote", key="cu_por_lote", value=False,
                               help="Filas por lote (ubicación), ordenadas del más caro al más barato, con su "
                                    "diferencia contra el promedio de los lotes."):
-                    ver, por = "Ubicación", "ubicacion"
+                    ver, por = "Asignación", "ubicacion"
             rc1.markdown(f'<div class="ruta-cab">📍 <b>{ruta}</b>'
                          f' &nbsp;·&nbsp; filas por <b>{ver}</b></div>', unsafe_allow_html=True)
             # El costo real es gasto ÷ unidades. El ponderado de Power BI queda solo para cuadrar con el informe viejo.

@@ -75,7 +75,7 @@ EMPRESAS = {
             "rubro":       "RUBRO_2",
             "detalle":     "DETALLE",
             "descripcion": "DESCRIPCION",
-            "ubicacion":   "UBICACIÓN",
+            "ubicacion":   ("ASIGNACION", "UBICACIÓN"),   # ASIGNACION (lotes); si no está, el nombre anterior
             "actividad":   "Actividad",
             "documento":   "NumDoc",
             "valor":       "Débitos",

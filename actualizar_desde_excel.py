@@ -62,10 +62,13 @@ def leer_excel(empresa):
     faltan = []
     posicion = {}
     for estandar, nombre_excel in conf["columnas"].items():
-        if nombre_excel in encabezado:
-            posicion[estandar] = encabezado.index(nombre_excel)
+        # una columna puede tener varios nombres posibles (el primero que exista en el Excel)
+        opciones = nombre_excel if isinstance(nombre_excel, (tuple, list)) else (nombre_excel,)
+        nombre_ok = next((n for n in opciones if n in encabezado), None)
+        if nombre_ok:
+            posicion[estandar] = encabezado.index(nombre_ok)
         elif estandar in C.COLUMNAS_OBLIGATORIAS:
-            faltan.append(nombre_excel)
+            faltan.append(opciones[0])
     if faltan:
         raise ValueError(f"En {empresa} faltan columnas obligatorias: {faltan}. "
                          "¿Se cambió el nombre de alguna columna?")
