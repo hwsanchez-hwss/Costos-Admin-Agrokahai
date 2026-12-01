@@ -33,6 +33,29 @@ import fuente_datos as F
 st.set_page_config(page_title="Costos AGROCACAY · KAHAI", page_icon="📊", layout="wide",
                    initial_sidebar_state="collapsed")
 
+
+
+def _pagina_en_espanol():
+    """Streamlit trae su página base marcada como inglés (<html lang="en">), por eso Edge ofrece traducirla y
+    al traducir la rompe ('removeChild'). Se corrige el archivo base una sola vez: queda en español y con
+    'no traducir' desde que el navegador la abre."""
+    import os
+    ruta = os.path.join(os.path.dirname(st.__file__), "static", "index.html")
+    try:
+        with open(ruta, encoding="utf-8") as f_:
+            html_ = f_.read()
+        if 'translate="no"' in html_:
+            return
+        html_ = html_.replace('<html lang="en">', '<html lang="es" translate="no" class="notranslate">', 1)
+        html_ = html_.replace("<head>", '<head>\n    <meta name="google" content="notranslate" />', 1)
+        with open(ruta, "w", encoding="utf-8") as f_:
+            f_.write(html_)
+    except OSError:
+        pass        # sin permiso de escritura: queda el respaldo con JavaScript de abajo
+
+
+_pagina_en_espanol()
+
 # Evitar que el navegador (Edge/Chrome) traduzca la página: el traductor cambia el HTML por dentro
 # y Streamlit se cae con 'removeChild'. Va ANTES del inicio de sesión para que proteja también esa pantalla.
 # ===============================================================
