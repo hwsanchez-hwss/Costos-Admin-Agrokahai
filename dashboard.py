@@ -840,7 +840,7 @@ def _marcar_todos(k_, ops, valor):
 
 
 PLURAL = {"Empresa": "empresas", "CECO": "CECO", "Rubro": "rubros", "Detalle": "detalles",
-          "Descripción": "descripciones"}
+          "Descripción": "descripciones", "Lote": "lotes", "Actividad": "actividades", "Tercero": "terceros"}
 
 
 def elegir_nivel(lugar, nom, campo, ops, key, libre, ayuda_libre="Elija el nivel de arriba primero"):
@@ -858,13 +858,22 @@ def elegir_nivel(lugar, nom, campo, ops, key, libre, ayuda_libre="Elija el nivel
                          f"Marque uno o varios: con uno solo puede seguir bajando de nivel; con varios, la tabla los "
                          f"muestra uno por fila y el TOTAL es la selección junta. Sin marcar = Todos.")
     with caja:
+        mostrar = list(ops)
+        if len(ops) > 30:      # listas largas (terceros, actividades): buscador y las 60 de más gasto
+            q_ = st.text_input("🔎 Buscar", key=k_ + "|buscar", placeholder="escriba parte del nombre…",
+                               label_visibility="collapsed").strip().lower()
+            coinciden = [o for o in ops if q_ in str(o).lower()] if q_ else list(ops)
+            # las marcadas siempre se muestran (si no, Streamlit olvida que estaban marcadas)
+            mostrar = [o for o in ops if o in set(elegidos) or o in set(coinciden[:60])]
+            if len(coinciden) > 60:
+                st.caption(f"Se muestran las 60 de más gasto de {len(coinciden)}; use el buscador para las demás.")
         b1, b2 = st.columns(2)
-        b1.button("✔ Marcar todos", key=k_ + "|todos", on_click=_marcar_todos, args=(k_, ops, True),
+        b1.button("✔ Marcar todos", key=k_ + "|todos", on_click=_marcar_todos, args=(k_, mostrar, True),
                   width="stretch")
         b2.button("✖ Limpiar", key=k_ + "|limpiar", on_click=_marcar_todos, args=(k_, ops, False),
                   width="stretch")
-        cols_ = st.columns(2) if len(ops) > 10 else [st.container()]
-        for i_, o in enumerate(ops):
+        cols_ = st.columns(2) if len(mostrar) > 10 else [st.container()]
+        for i_, o in enumerate(mostrar):
             cols_[i_ % len(cols_)].checkbox(str(o), key=f"{k_}|{o}")
     return elegidos
 
@@ -923,6 +932,18 @@ with pest[1]:
                 value=((max(periodos[0], mover(mes, -11)), mes) if todos else (seleccion[0], mes) if anual
                        else (max(periodos[0], mover(mes, -11)), mes)))
         sig = multi_t or (NIV_TM[len(elegidos_t)] if len(elegidos_t) < len(NIV_TM) else ("Ubicación / Lote", "ubic"))
+        # Filtros adicionales (a cualquier nivel): Lote, Actividad y Tercero, con el mismo desplegable de casillas
+        fx = st.columns(COLS_CAB, vertical_alignment="top")
+        fx[0].markdown("<div class='lbl-pop'>&nbsp;</div><div style='font-size:0.8rem;color:#6B7280;"
+                       "padding-top:0.55rem'>Filtrar también por</div>", unsafe_allow_html=True)
+        filtros_txt = []
+        for j_, (nom_f, campo_f) in enumerate([("Lote", "ubic"), ("Actividad", "actividad"), ("Tercero", "tercero")]):
+            ops_f = (base_t.assign(_c=base_t[campo_f].replace("", np.nan)).dropna(subset=["_c"]).groupby("_c")["valor"]
+                     .sum().sort_values(ascending=False).index.tolist())
+            sel_f = elegir_nivel(fx[j_ + 1], nom_f, campo_f, ops_f, f"tm_f_{'_'.join(elegidos_t)}_{campo_f}", False)
+            if sel_f:
+                base_t = base_t[base_t[campo_f].isin(sel_f)]
+                filtros_txt.append(f"{nom_f}: {texto_seleccion(sel_f, nom_f)}")
         ABRIR = {"Siguiente nivel": sig, "Lote": ("Ubicación / Lote", "ubic"), "Actividad": ("Actividad", "actividad"),
                  "Tercero": ("Tercero", "tercero"), "Mano de obra": ("Mano de obra / otros", "bloque")}
         r1, r2, r3 = st.columns([1.5, 3.0, 1.5], vertical_alignment="center")
@@ -935,7 +956,7 @@ with pest[1]:
                                      help="Cómo abrir las filas: el siguiente nivel (CECO › Rubro › Detalle › Descripción), "
                                           "por lote, actividad, tercero, o mano de obra contra otros costos.") or "Siguiente nivel"
         ver_t, por_t = ABRIR[abrir]
-        ruta_t = " › ".join([titulo_vista] + elegidos_t)
+        ruta_t = " › ".join([titulo_vista] + elegidos_t) + "".join(f" · {f_}" for f_ in filtros_txt)
         r1.markdown(f'<div class="ruta-cab">📍 <b>{ruta_t}</b> &nbsp;·&nbsp; filas por '
                     f'<b>{ver_t}</b></div>', unsafe_allow_html=True)
 
