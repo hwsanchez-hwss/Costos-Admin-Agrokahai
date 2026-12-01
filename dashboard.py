@@ -846,15 +846,30 @@ PLURAL = {"Empresa": "empresas", "CECO": "CECO", "Rubro": "rubros", "Detalle": "
 FILAS_TM = ["ubic", "actividad", "tercero", "bloque"]       # dimensiones por las que se pueden abrir las filas
 
 
-def _filas_unica(campo):
+FILAS = {"tm_filas": FILAS_TM, "cu_filas": ["ubicacion", "actividad", "tercero"],
+         "kcu_filas": ["asig", "actividad", "tercero"]}
+APAGA = {"kcu_filas": ["kcu_por_lote"]}       # interruptores aparte que también se apagan
+
+
+def _filas_unica(campo, pref="tm_filas"):
     """Solo una dimensión abre las filas a la vez: al encender una, se apagan las demás."""
-    if st.session_state.get(f"tm_filas|{campo}"):
-        for c_ in FILAS_TM:
+    if st.session_state.get(f"{pref}|{campo}"):
+        for c_ in FILAS.get(pref, []):
             if c_ != campo:
-                st.session_state[f"tm_filas|{c_}"] = False
+                st.session_state[f"{pref}|{c_}"] = False
+        for k_ in APAGA.get(pref, []):
+            st.session_state[k_] = False
 
 
-def elegir_nivel(lugar, nom, campo, ops, key, libre, ayuda_libre="Elija el nivel de arriba primero", filas=False):
+def _apaga_filas(pref, propio):
+    """Al encender un interruptor aparte (ej. Ver por lote), se apagan las filas de los desplegables."""
+    if st.session_state.get(propio):
+        for c_ in FILAS.get(pref, []):
+            st.session_state[f"{pref}|{c_}"] = False
+
+
+def elegir_nivel(lugar, nom, campo, ops, key, libre, ayuda_libre="Elija el nivel de arriba primero", filas=False,
+                 pref="tm_filas"):
     """Selector de un nivel del recorrido (Empresa, CECO, Rubro, Detalle, Descripción). Devuelve la lista elegida
     ([] = Todos). Es un desplegable con casillas de verificación: el botón solo muestra el resumen
     (Todos / el elegido / N elegidos). Se pueden marcar varios (ej. armar el 'mantenimiento' con varios rubros):
@@ -863,7 +878,7 @@ def elegir_nivel(lugar, nom, campo, ops, key, libre, ayuda_libre="Elija el nivel
     elegidos = [] if libre else [o for o in ops if st.session_state.get(f"{k_}|{o}", False)]
     resumen = ("Todos" if not elegidos else str(elegidos[0]) if len(elegidos) == 1
                else f"{len(elegidos)} {PLURAL.get(nom, 'elegidos')} elegidos")
-    if filas and st.session_state.get(f"tm_filas|{campo}"):
+    if filas and st.session_state.get(f"{pref}|{campo}"):
         resumen += "  ·  ☰ filas"
     lugar.markdown(f"<div class='lbl-pop{' off' if libre else ''}'>{nom}</div>", unsafe_allow_html=True)
     caja = lugar.popover(resumen, disabled=libre, width="stretch",
@@ -872,8 +887,8 @@ def elegir_nivel(lugar, nom, campo, ops, key, libre, ayuda_libre="Elija el nivel
                          f"muestra uno por fila y el TOTAL es la selección junta. Sin marcar = Todos.")
     with caja:
         if filas:      # además de filtrar, este desplegable puede abrir las filas de la tabla
-            st.toggle(f"☰ Ver las filas por {nom.lower()}", key=f"tm_filas|{campo}", on_change=_filas_unica,
-                      args=(campo,), help=f"La tabla muestra una fila por cada {nom.lower()} (con las casillas de abajo "
+            st.toggle(f"☰ Ver las filas por {nom.lower()}", key=f"{pref}|{campo}", on_change=_filas_unica,
+                      args=(campo, pref), help=f"La tabla muestra una fila por cada {nom.lower()} (con las casillas de abajo "
                                           f"puede además limitar cuáles).")
             st.markdown("<hr style='margin:0.1rem 0 0.2rem;border:none;border-top:1px solid #E5E7EB'>",
                         unsafe_allow_html=True)
@@ -895,6 +910,23 @@ def elegir_nivel(lugar, nom, campo, ops, key, libre, ayuda_libre="Elija el nivel
         for i_, o in enumerate(mostrar):
             cols_[i_ % len(cols_)].checkbox(str(o), key=f"{k_}|{o}")
     return elegidos
+
+
+def fila_filtros(cols, base, pref, key_base, campos):
+    """Fila 'Asignación | Actividad | Tercero' (o las que se pasen): cada desplegable filtra con sus casillas y
+    puede abrir las filas de la tabla. Devuelve (base filtrada, textos de los filtros, campo que abre las filas)."""
+    textos = []
+    for col_, (nom_f, campo_f) in zip(cols, campos):
+        if campo_f not in base.columns:
+            continue
+        ops_f = (base.assign(_c=base[campo_f].replace("", np.nan)).dropna(subset=["_c"]).groupby("_c")["valor"]
+                 .sum().sort_values(ascending=False).index.tolist())
+        sel_f = elegir_nivel(col_, nom_f, campo_f, ops_f, f"{key_base}_{campo_f}", False, filas=True, pref=pref)
+        if sel_f:
+            base = base[base[campo_f].isin(sel_f)]
+            textos.append(f"{nom_f}: {texto_seleccion(sel_f, nom_f)}")
+    activa = next((c_ for _, c_ in campos if st.session_state.get(f"{pref}|{c_}")), None)
+    return base, textos, activa
 
 
 def texto_seleccion(sel, nom="Rubro"):
@@ -1783,7 +1815,7 @@ def mostrar_cu_kahai(lugar_tit=None):
                                                              "nan": "(sin asignación)", "None": "(sin asignación)"})
     # "Ver por asignación": en CULTIVO cada asignación de bloque se divide por los kg / árboles de SU bloque
     # (hoja CULTIVO_LOTES): HM_Cumaral -> HM, HM_Cumaral_MME -> MME, MPB -> MPB. Lo demás sigue con su lote (PLANTA).
-    asig_on = st.session_state.get("kcu_por_asig", False)
+    asig_on = st.session_state.get("kcu_filas|asig", False)
     BLOQUE_DE_ASIG = {"HM_CUMARAL": "HM", "HM_CUMARAL_MME": "MME", "MPB": "MPB"}
     if asig_on:
         bl_ = k["asig"].str.upper().map(BLOQUE_DE_ASIG)
@@ -1966,28 +1998,23 @@ def mostrar_cu_kahai(lugar_tit=None):
             if len(sel) > 1:
                 multi_k = (nom, campo)
     ver, por = multi_k or (NIV[len(elegidos)] if len(elegidos) < len(NIV) else ("Lote", "lote"))
-    r1, r2, r3 = cab_k.columns([3.4, 1.2, 1.45], vertical_alignment="center")
-    if st.session_state.get("kcu_por_asig"):
-        ver_txt = "Asignación"
-    elif st.session_state.get("kcu_por_lote") and por != "lote":
-        ver_txt = "Lote"
-    else:
-        ver_txt = ver
-    r1.markdown(f'<div class="ruta-cab">📍 <b>{" › ".join(["KAHAI"] + elegidos)}'
-                f'</b> &nbsp;·&nbsp; filas por <b>{ver_txt}</b></div>', unsafe_allow_html=True)
-    def _solo_una(este, otro):
-        if st.session_state.get(este):
-            st.session_state[otro] = False
-    if por != "lote" and r2.toggle("📍 Ver por lote", key="kcu_por_lote", on_change=_solo_una,
-                                   args=("kcu_por_lote", "kcu_por_asig"),
-                                   help="Filas por lote (PLANTA), ordenadas del más caro al más barato, con su "
-                                        "diferencia contra el promedio de los lotes."):
+    # Fila 2 (igual a la Tabla mensual): ruta | Asignación | Actividad | Tercero | Ver por lote
+    fx = cab_k.columns([1.35, 1, 1, 1, 1.3, 1.2], vertical_alignment="bottom")
+    CAMPOS_F = [("Asignación", "asig"), ("Actividad", "actividad"), ("Tercero", "tercero")]
+    base, filtros_txt, activa = fila_filtros(fx[1:4], base, "kcu_filas", f"kcu_f_{'_'.join(elegidos)}", CAMPOS_F)
+    if activa:
+        ver, por = dict((c_, n_) for n_, c_ in CAMPOS_F)[activa], activa
+    elif por != "lote" and fx[4].toggle("📍 Ver por lote", key="kcu_por_lote", on_change=_apaga_filas,
+                                        args=("kcu_filas", "kcu_por_lote"),
+                                        help="Filas por lote (PLANTA): CUMARAL (HM + MME), RESTREPO (MPB), PTO GAITAN; "
+                                             "ordenadas del más caro al más barato, con su diferencia contra el "
+                                             "promedio de los lotes."):
         ver, por = "Lote", "lote"
-    if r3.toggle("🏷️ Ver por asignación", key="kcu_por_asig", on_change=_solo_una,
-                 args=("kcu_por_asig", "kcu_por_lote"),
-                 help="Filas por ASIGNACION del consolidado (HM_Cumaral, HM_Cumaral_MME, MPB, Vivero21…). En cultivo, "
-                      "cada bloque se divide por SUS kg / árboles (HM, MME o MPB de la hoja CULTIVO_LOTES)."):
-        ver, por = "Asignación", "asig"
+    if activa:              # con un desplegable abriendo filas, el interruptor queda visible pero apagado
+        fx[4].toggle("📍 Ver por lote", key="kcu_por_lote", on_change=_apaga_filas, args=("kcu_filas", "kcu_por_lote"))
+    fx[0].markdown(f'<div class="ruta-cab" style="padding-bottom:0.95rem;line-height:1.3">📍 '
+                   f'<b>{" › ".join(["KAHAI"] + elegidos)}{"".join(f" · {f_}" for f_ in filtros_txt)}</b>'
+                   f' &nbsp;·&nbsp; filas por <b>{ver}</b></div>', unsafe_allow_html=True)
     anios_t = sorted(base["anio"].unique())
     if len(anios_t) >= 2:
         ka1, ka2 = cols_n[-1].select_slider("Años", options=anios_t, format_func=etq_anio,
@@ -2347,23 +2374,24 @@ with pest[2]:
                 ver, por = NIVELES[len(elegidos_n)]
             else:
                 ver, por = "Asignación", "ubicacion"
-            ruta = " › ".join([titulo_vista] + elegidos_n)
-            rc1, rc4, rc3, rc2 = cab_cu.columns([2.6, 1.55, 1.1, 1.3], vertical_alignment="center")
-            rc4.toggle("🧭 Repartir con datos de campo", key="cu_campo", value=False,
-                       help="El gasto de Nutrición, MIAR, Riego y Act. complementarias que la contabilidad no carga a un "
+            # Fila 2 (igual a la Tabla mensual): ruta | Asignación | Actividad | Tercero | campo | ponderado
+            fx = cab_cu.columns([1.35, 1, 1, 1, 1.25, 1.25], vertical_alignment="bottom")
+            CAMPOS_F = [("Asignación", "ubicacion"), ("Actividad", "actividad"), ("Tercero", "tercero")]
+            base, filtros_txt, activa = fila_filtros(fx[1:4], base, "cu_filas", f"cu_f_{clave}", CAMPOS_F)
+            if activa:            # "☰ Ver las filas por…" (Asignación = los lotes, con su diferencia vs el promedio)
+                ver, por = dict((c_, n_) for n_, c_ in CAMPOS_F)[activa], activa
+            ruta = " › ".join([titulo_vista] + elegidos_n) + "".join(f" · {f_}" for f_ in filtros_txt)
+            rc1, rc4, rc2 = fx[0], fx[4], fx[5]
+            rc4.toggle("🧭 Datos de campo", key="cu_campo", value=False,
+                       help="Repartir con datos de campo: el gasto de Nutrición, MIAR, Riego y Act. complementarias "
+                            "que la contabilidad no carga a un "
                             "lote (Insumos Agrícolas, Fertilizante, CIMARRON…) se reparte entre los lotes según la app "
                             "de Campo: insumos por lo aplicado en cada lote y mano de obra por la registrada en cada "
                             "lote. Así cada lote se divide por su censo, sin respaldo.")
-            # Ver por lote en cualquier nivel (ej. MIAR por lote sin elegir actividad)
-            if por != "ubicacion":
-                if rc3.toggle("📍 Ver por lote", key="cu_por_lote", value=False,
-                              help="Filas por lote (ubicación), ordenadas del más caro al más barato, con su "
-                                   "diferencia contra el promedio de los lotes."):
-                    ver, por = "Asignación", "ubicacion"
-            rc1.markdown(f'<div class="ruta-cab">📍 <b>{ruta}</b>'
+            rc1.markdown(f'<div class="ruta-cab" style="padding-bottom:0.95rem;line-height:1.3">📍 <b>{ruta}</b>'
                          f' &nbsp;·&nbsp; filas por <b>{ver}</b></div>', unsafe_allow_html=True)
             # El costo real es gasto ÷ unidades. El ponderado de Power BI queda solo para cuadrar con el informe viejo.
-            ver_pond = rc2.toggle("Ver ponderado (Power BI)", key="cu_pond", value=False,
+            ver_pond = rc2.toggle("Ponderado (Power BI)", key="cu_pond", value=False,
                                   help="Muestra la medida 'Costo Unitario Ponderado' de Power BI (promedio de los costos "
                                        "de cada mes y lote, pesado por el gasto). No es el costo real por unidad: "
                                        "úsela solo para cuadrar con ese informe.")
