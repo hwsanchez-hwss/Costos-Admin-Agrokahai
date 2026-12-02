@@ -88,6 +88,22 @@ if F.en_la_nube():
 # ESTILO EJECUTIVO (encabezado, barra de filtros arriba, tarjetas de indicadores)
 # ---------------------------------------------------------------
 VERDE = "#1B5E20"          # color de marca (el mismo de la app de campo)
+
+
+def _fondo_encabezado():
+    """Foto de fondo del banner (frutos de cacay + vivero), con una capa verde para que el texto se lea."""
+    import base64, os
+    ruta = os.path.join(os.path.dirname(os.path.abspath(__file__)), "banner_fondo.jpg")
+    capa = ("linear-gradient(90deg, rgba(9,40,20,0.94) 0%, rgba(13,55,28,0.86) 36%, rgba(20,80,32,0.38) 56%, "
+            "rgba(27,94,32,0.10) 78%, rgba(27,94,32,0.04) 100%)")
+    if not os.path.exists(ruta):
+        return f"linear-gradient(120deg, #0F3D1F 0%, {VERDE} 70%, #2E7D32 100%)"
+    with open(ruta, "rb") as f_:
+        foto = base64.b64encode(f_.read()).decode()
+    return f"{capa}, url('data:image/jpeg;base64,{foto}') right center / cover no-repeat"
+
+
+FONDO_ENC = _fondo_encabezado()
 st.markdown(f"""
 <style>
   /* Sin barra lateral: los filtros van arriba */
@@ -96,7 +112,9 @@ st.markdown(f"""
 
   /* Encabezado */
   .enc {{ display:flex; align-items:center; gap:1rem; padding:0.9rem 1.3rem; border-radius:14px;
-          background: linear-gradient(120deg, #0F3D1F 0%, {VERDE} 70%, #2E7D32 100%); color:#fff; }}
+          background: {FONDO_ENC}; color:#fff; min-height:118px;
+          box-shadow:0 10px 26px -16px rgba(9,40,20,0.55); }}
+  .enc .tit, .enc .sub {{ text-shadow:0 1px 3px rgba(0,0,0,0.45); }}
   .enc .logos {{ display:flex; align-items:center; gap:10px; background:#fff; border-radius:12px; padding:7px 12px; }}
   .enc .logos img {{ height:60px; width:auto; display:block; }}
   .enc .logos .sep {{ width:1px; height:48px; background:#D1D5DB; }}
@@ -108,7 +126,8 @@ st.markdown(f"""
     .enc .tit {{ font-size:1.2rem; }}
   }}
   .enc .chip {{ display:inline-block; padding:2px 10px; border-radius:999px; font-size:0.78rem;
-                font-weight:600; background:rgba(255,255,255,0.16); margin-right:6px; }}
+                font-weight:600; background:rgba(9,40,20,0.45); border:1px solid rgba(255,255,255,0.22);
+                backdrop-filter:blur(3px); margin-right:6px; }}
 
   /* ===== Panel de filtros: una sola tarjeta ejecutiva ===== */
   .st-key-barra_filtros {{ position:relative; overflow:hidden; margin-top:0.7rem; background:#FFFFFF;
