@@ -812,33 +812,150 @@ with pest[0]:
         k[3].metric("Promedio mensual últimos 12 meses", millones(prom12),
                     f"{porcentaje(variacion(v_mes, prom12))} el mes actual", delta_color="inverse")
 
-    # ---- Gráfica: año completo = los 12 meses del año; mes = últimos 24 meses
-    if anual:
-        rango = [anio * 100 + m for m in range(1, 13)]
-        titulo_g = f"Gasto mensual {anio} (millones)"
-    else:
-        rango = [mover(mes, -k) for k in range(23, -1, -1)]
-        titulo_g = "Gasto mensual — últimos 24 meses (millones)"
-    g = df[df["periodo"].isin(rango)]
-    if vista == GRUPO:
-        g = g.assign(serie=g["empresa"])
-        orden, colores = list(C.EMPRESAS), C.COLOR_EMPRESA
-    else:
-        # Lo operativo se parte en mano de obra / otros costos; lo demás se ve como su propio bloque,
-        # para que una compra a la empresa hermana o un pago de intereses no se confunda con la operación.
-        g = g.assign(serie=g["bloque"])
-        orden, colores = BLOQUES, COLOR_BLOQUE
-    tabla_g = g.pivot_table(index="periodo", columns="serie", values="valor", aggfunc="sum").reindex(rango).fillna(0)
-    tabla_g = tabla_g[[c for c in orden if c in tabla_g.columns]]
+    # ---- Tendencias del gasto: varias formas de leer los meses y los años
+    st.subheader("Tendencias del gasto")
+    MES_LARGO = {1: "enero", 2: "febrero", 3: "marzo", 4: "abril", 5: "mayo", 6: "junio", 7: "julio",
+                 8: "agosto", 9: "septiembre", 10: "octubre", 11: "noviembre", 12: "diciembre"}
+    VISTAS_G = ["🗓️ Mismo mes por año", "📈 Año contra año", "📊 Año a año", "🔥 Mapa de calor", "📅 Últimos 24 meses"]
+    gc = st.columns([3.7, 0.95, 1.05, 1.35], vertical_alignment="bottom")
+    vista_g = gc[0].segmented_control("Ver", VISTAS_G, default=VISTAS_G[0], key="g_vista") or VISTAS_G[0]
+    hay_ic = (df["bloque"] == "Intercompañía").any()
+    sin_ic = gc[3].toggle("Sin intercompañía", value=True, key="g_sin_ic", disabled=not hay_ic,
+                          help="Las compras a la empresa hermana llegan en meses sueltos y muy grandes: aplastan la "
+                               "escala y esconden cómo se movió la operación. Apáguelo para verlas.")
+    gd = df[df["bloque"] != "Intercompañía"] if sin_ic else df
+    anios_d = sorted({p // 100 for p in periodos})
+    if vista_g != VISTAS_G[4]:
+        n_a = gc[2].selectbox("Años", ["5 años", "8 años", "Todos"], index=0, key="g_nanios")
+        anios_g = anios_d if n_a == "Todos" else anios_d[-int(n_a.split()[0]):]
+    if vista_g == VISTAS_G[0]:
+        m_g = gc[1].selectbox("Mes", list(NOMBRE_MES.values()), index=int(num_mes) - 1, key="g_mes")
+        m_num = [k_ for k_, v_ in NOMBRE_MES.items() if v_ == m_g][0]
+    elif vista_g == VISTAS_G[1]:
+        acum_g = gc[1].toggle("Acumulado", value=False, key="g_acum",
+                              help="Suma mes a mes: muestra si el año va por encima o por debajo de los anteriores.")
+
+    def _series(g_):
+        if vista == GRUPO:
+            return g_.assign(serie=g_["empresa"]), list(C.EMPRESAS), C.COLOR_EMPRESA
+        return g_.assign(serie=g_["bloque"]), BLOQUES, COLOR_BLOQUE
+
+    def _barras_apiladas(fig_, g_, x_de, x_orden):
+        """Barras apiladas por bloque (o empresa en Grupo); x_de(periodo) da la etiqueta del eje X."""
+        g2, orden_s, colores_s = _series(g_)
+        g2 = g2.assign(eje=g2["periodo"].map(x_de))
+        tb_ = g2.pivot_table(index="eje", columns="serie", values="valor", aggfunc="sum").reindex(x_orden).fillna(0)
+        for col in [c for c in orden_s if c in tb_.columns]:
+            fig_.add_bar(x=x_orden, y=tb_[col] / 1e6, name=col, marker_color=colores_s.get(col, "#9a9893"),
+                         hovertemplate="%{x}<br>" + col + ": %{y:,.1f} M<extra></extra>")
+        return tb_.sum(axis=1)
+
+    def _etiquetas_var(fig_, x_orden, totales):
+        """Encima de cada barra: el total y la variación contra la barra anterior."""
+        prev = None
+        for x_, v_ in zip(x_orden, totales):
+            var_ = variacion(v_, prev) if prev else None
+            col_ = "#6B7280" if var_ is None else ("#B42318" if var_ > 0 else "#067647")
+            txt = f"<b>{millones(v_)}</b>" + (f"<br><span style='color:{col_}'>{'▲' if var_ > 0 else '▼'} "
+                                              f"{porcentaje(var_)}</span>" if var_ is not None else "")
+            fig_.add_annotation(x=x_, y=v_ / 1e6, text=txt, showarrow=False, yshift=22, font=dict(size=11),
+                                bgcolor="rgba(255,255,255,0.88)", borderpad=2)
+            prev = v_ if v_ else prev
+
+    estilo_g = dict(separators=",.", plot_bgcolor="rgba(0,0,0,0)", margin=dict(l=10, r=10, t=80, b=10),
+                    legend=dict(orientation="h", y=1.14, x=0), yaxis=dict(gridcolor="rgba(128,128,128,0.2)",
+                                                                        title="Millones"))
     fig = go.Figure()
-    for col in tabla_g.columns:
-        fig.add_bar(x=[etiqueta(p) for p in rango], y=tabla_g[col] / 1e6, name=col,
-                    marker_color=colores.get(col, "#9a9893"),
-                    hovertemplate="%{x}<br>" + col + ": %{y:,.1f} M<extra></extra>")
-    fig.update_layout(barmode="stack", height=360, separators=",.", bargap=0.25, title=titulo_g,
-                      legend=dict(orientation="h", y=1.12, x=0, traceorder="normal"), margin=dict(l=10, r=10, t=70, b=10),
-                      plot_bgcolor="rgba(0,0,0,0)", yaxis=dict(gridcolor="rgba(128,128,128,0.2)"))
-    st.plotly_chart(fig, width="stretch")
+    nota_g = ""
+    if vista_g == VISTAS_G[0]:
+        # El mismo mes en cada año, para ver cómo se movió (ej. todos los octubres)
+        pers = [a * 100 + m_num for a in anios_g if a * 100 + m_num in periodos]
+        x_o = [etiqueta(p) for p in pers]
+        tot = _barras_apiladas(fig, gd[gd["periodo"].isin(pers)], etiqueta, x_o)
+        _etiquetas_var(fig, x_o, tot.values)
+        if len(tot) > 1:
+            prom_ = tot.iloc[:-1].mean()
+            fig.add_scatter(x=x_o, y=[prom_ / 1e6] * len(x_o), mode="lines", name=f"Promedio años anteriores "
+                            f"({millones(prom_)})", line=dict(color="#6B7280", dash="dot", width=2),
+                            hoverinfo="skip")
+            rk = int((tot > tot.iloc[-1]).sum()) + 1
+            puesto = "el más alto" if rk == 1 else ("el más bajo" if rk == len(tot) else f"el {rk}.º más alto")
+            nota_g = (f"**{x_o[-1]}: {millones(tot.iloc[-1])}**, {puesto} de los {len(tot)} "
+                      f"{MES_LARGO[m_num]}s mostrados · {porcentaje(variacion(tot.iloc[-1], prom_))} "
+                      f"frente al promedio de los años anteriores.")
+        fig.update_layout(barmode="stack", height=420, bargap=0.35,
+                          title=f"{NOMBRE_MES[m_num]} de cada año (millones)", **estilo_g)
+    elif vista_g == VISTAS_G[1]:
+        # Una línea por año sobre Ene…Dic: estacionalidad y si el año va por encima de los anteriores
+        mm = gd[gd["periodo"] // 100 >= anios_g[0]].groupby("periodo")["valor"].sum()
+        grises = ["#CBD5E1", "#B4C0CF", "#9AA9BD", "#8193AB", "#687D99", "#506887", "#3A5475"]
+        for j, a in enumerate(anios_g):
+            serie_a = pd.Series({m_: mm.get(a * 100 + m_, np.nan) for m_ in range(1, 13)})
+            ult = max([p % 100 for p in periodos if p // 100 == a] or [12])
+            serie_a[serie_a.index > ult] = np.nan
+            if acum_g:
+                serie_a = serie_a.fillna(0).cumsum().where(serie_a.index <= ult)
+            actual = a == anios_g[-1]
+            fig.add_scatter(x=list(NOMBRE_MES.values()), y=serie_a / 1e6, name=str(a), mode="lines+markers",
+                            line=dict(width=4 if actual else 2, color=VERDE if actual else
+                                      grises[max(0, len(grises) - len(anios_g) + j)]),
+                            marker=dict(size=8 if actual else 5),
+                            hovertemplate=f"{a}" + " · %{x}: %{y:,.1f} M<extra></extra>")
+        fig.add_vrect(x0=int(num_mes) - 1.5, x1=int(num_mes) - 0.5, fillcolor="rgba(27,94,32,0.08)", line_width=0)
+        fig.update_layout(height=420, hovermode="x unified",
+                          title=("Gasto acumulado del año, mes a mes (millones)" if acum_g
+                                 else "Cada año mes a mes (millones)"), **estilo_g)
+        nota_g = (f"La línea verde gruesa es {anios_g[-1]}; las grises, los años anteriores (más oscura = más reciente)."
+                  + (" En acumulado, si la verde va por debajo, el año va gastando menos que los anteriores."
+                     if acum_g else ""))
+    elif vista_g == VISTAS_G[2]:
+        # Cada año con los mismos meses (Ene–mes elegido): comparación justa con el año en curso
+        meses_c = [p for p in periodos if p // 100 in anios_g and p % 100 <= num_mes]
+        x_o = [str(a) for a in anios_g]
+        tot = _barras_apiladas(fig, gd[gd["periodo"].isin(meses_c)], lambda p: str(p // 100), x_o)
+        _etiquetas_var(fig, x_o, tot.values)
+        if num_mes < 12:
+            completos = gd.groupby(gd["periodo"] // 100)["valor"].sum()
+            fig.update_xaxes(tickmode="array", tickvals=x_o, ticktext=[
+                f"<b>{a}</b>" + (f"<br><span style='font-size:10px;color:#6B7280'>año completo "
+                                 f"{millones(completos.get(int(a), 0))}</span>" if int(a) < anios_g[-1] else
+                                 "<br><span style='font-size:10px;color:#6B7280'>en curso</span>") for a in x_o])
+        fig.update_layout(barmode="stack", height=440, bargap=0.35,
+                          title=f"Ene–{NOMBRE_MES[num_mes]} de cada año (mismos meses, millones)", **estilo_g)
+        nota_g = (f"Cada barra suma Ene–{NOMBRE_MES[num_mes]} de su año, para comparar parejo con {anios_g[-1]}."
+                  + (" Debajo de cada año, lo que se gastó en el año completo." if num_mes < 12 else ""))
+    elif vista_g == VISTAS_G[3]:
+        # Mapa de calor año × mes: dónde se concentra el gasto en el calendario
+        mm = gd.groupby("periodo")["valor"].sum()
+        z = [[(mm.get(a * 100 + m_) / 1e6 if a * 100 + m_ in mm.index else None) for m_ in range(1, 13)]
+             for a in anios_g]
+        txt = [["" if v is None else f"{v:,.0f}".replace(",", ".") for v in fila] for fila in z]
+        fig.add_heatmap(z=z, x=list(NOMBRE_MES.values()), y=list(anios_g), text=txt,
+                        texttemplate="%{text}", colorscale=[[0, "#F3F8F2"], [0.5, "#7FB77E"], [1, "#0F3D1F"]],
+                        hovertemplate="%{y} · %{x}: %{z:,.1f} M<extra></extra>", xgap=3, ygap=3,
+                        showscale=False)
+        tot_a = gd.groupby(gd["periodo"] // 100)["valor"].sum()
+        for a in anios_g:
+            fig.add_annotation(x=1.0, xref="paper", xanchor="left", y=a, text=f"  <b>{millones(tot_a.get(a, 0))}</b>",
+                               showarrow=False, font=dict(size=11))
+        fig.update_layout(height=110 + 42 * len(anios_g), title="Gasto por mes y año (millones) · total del año a la derecha",
+                          separators=",.", plot_bgcolor="rgba(0,0,0,0)", margin=dict(l=10, r=110, t=60, b=10),
+                          yaxis=dict(autorange="reversed", tickmode="array", tickvals=list(anios_g),
+                                     ticktext=[str(a) for a in anios_g]))
+        nota_g = "Más oscuro = mes de más gasto. Sirve para ver en qué meses se repiten los picos (fertilización, cosecha…)."
+    else:
+        if anual:
+            rango = [anio * 100 + m for m in range(1, 13)]
+            titulo_g = f"Gasto mensual {anio} (millones)"
+        else:
+            rango = [mover(mes, -k) for k in range(23, -1, -1)]
+            titulo_g = "Gasto mensual — últimos 24 meses (millones)"
+        x_o = [etiqueta(p) for p in rango]
+        _barras_apiladas(fig, gd[gd["periodo"].isin(rango)], etiqueta, x_o)
+        fig.update_layout(barmode="stack", height=380, bargap=0.25, title=titulo_g, **estilo_g)
+    st.plotly_chart(fig, width="stretch", key="g_tendencias")
+    if nota_g:
+        st.caption(nota_g)
 
     # ---- Mano de obra y otros costos
     st.subheader("Mano de obra y otros costos")
