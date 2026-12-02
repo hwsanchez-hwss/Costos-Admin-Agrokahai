@@ -613,17 +613,108 @@ def tabla_comparativa(d, llaves, orden=None, subtotales=None):
 
 
 def mostrar_comparativa(t, nombres):
+    """Tabla comparativa con lectura rápida:
+       · % de participación sombreado en verde (más oscuro = pesa más en el gasto);
+       · variaciones con flecha y color (▲ rojo = el gasto subió, ▼ verde = bajó);
+       · fondo de color en los cambios importantes: fila con ≥ 10 % del gasto y variación de ± 20 % o más."""
     cols_val = [n for n, _ in COLUMNAS]
-    for c in [v[2] for v in VARIACIONES]:
-        t[c] = t[c].map(porcentaje)
-    for c in PARTICIPACION.values():
-        t[c] = t[c].map(lambda v: "—" if v is None or pd.isna(v) else f"{v:.1%}".replace(".", ","))
-    t = t.rename(columns=nombres)
+    cols_var = [v[2] for v in VARIACIONES]
+    cols_part = list(PARTICIPACION.values())
     destacadas = {"TOTAL", "Subtotal mano de obra"}
-    st.dataframe(t.style.format(pesos, subset=cols_val)
-                 .apply(lambda r: ["font-weight: bold" if (i == 0 and r.iloc[0] in destacadas) else ""
-                                   for i, _ in enumerate(r)], axis=1),   # negrita solo en el nombre
-                 hide_index=True, width="stretch")
+    primera = t.columns[0]
+    crudo = t.copy()
+    es_tot = t[primera].isin(destacadas)
+    # Peso de cada fila en la columna principal (la que tiene % de participación; si no, la más reciente)
+    i_pr = min(PARTICIPACION) if PARTICIPACION else len(COLUMNAS) - 1
+    col_pr = cols_val[i_pr]
+    tot_pr = crudo.loc[t[primera] == "TOTAL", col_pr]
+    tot_pr = tot_pr.iloc[0] if len(tot_pr) and tot_pr.iloc[0] else None
+    peso = crudo[col_pr] / tot_pr if tot_pr else pd.Series(0.0, index=t.index)
+
+    def flecha(v):
+        if v is None or pd.isna(v) or np.isinf(v):
+            return "—"
+        return ("▲ " if v > 0.0005 else "▼ " if v < -0.0005 else "") + porcentaje(v)
+    vis = t.copy()
+    for c in cols_var:
+        vis[c] = vis[c].map(flecha)
+    for c in cols_part:
+        vis[c] = vis[c].map(lambda v: "—" if v is None or pd.isna(v) else f"{v:.1%}".replace(".", ","))
+
+    def estilo(r):
+        i = r.name
+        out = []
+        for c in vis.columns:
+            css = ""
+            if c == nombres.get(primera, primera) and r[c] in destacadas:
+                css = "font-weight: bold"
+            elif c in cols_part and not es_tot[i]:
+                v = crudo.at[i, c]
+                if v is not None and not pd.isna(v):
+                    a = min(0.62, 0.05 + 0.8 * float(v))
+                    css = (f"background-color: rgba(27,94,32,{a:.2f}); color: {'#FFFFFF' if a > 0.36 else '#1F2937'};"
+                           f" font-weight: {600 if v >= 0.10 else 400}")
+            elif c in cols_var:
+                v = crudo.at[i, c]
+                if v is not None and not pd.isna(v) and not np.isinf(v) and abs(v) >= 0.0005:
+                    sube = v > 0
+                    material = (not es_tot[i]) and peso[i] >= 0.10 and abs(v) >= 0.20
+                    css = f"color: {'#B42318' if sube else '#067647'}; font-weight: {700 if material or es_tot[i] else 500}"
+                    if material:
+                        css += f"; background-color: {'#FEE4E2' if sube else '#DCFAE6'}"
+            out.append(css)
+        return out
+    vis = vis.rename(columns=nombres)
+    st.dataframe(vis.style.format(pesos, subset=cols_val).apply(estilo, axis=1), hide_index=True, width="stretch")
+
+
+def puente_variacion(d):
+    """Gráfica de puente (cascada): del total anterior al actual, con lo que sumó o restó cada CECO o rubro."""
+    if not VARIACIONES:
+        return
+    nombres_v = [v[2] for v in VARIACIONES]
+    st.subheader("¿Qué explica el cambio?")
+    c1, c2 = st.columns([2.4, 1.2])
+    comp = c1.segmented_control("Comparar", nombres_v, default=nombres_v[0], key="puente_cmp") or nombres_v[0]
+    nivel = c2.segmented_control("Explicar por", ["Rubro", "CECO"], default="Rubro", key="puente_niv") or "Rubro"
+    a, b, _ = VARIACIONES[nombres_v.index(comp)]
+    (na, la), (nb, lb) = COLUMNAS[a], COLUMNAS[b]
+    llave = {"CECO": "ceco", "Rubro": "rubro"}[nivel]
+    keys = ["empresa", llave] if vista == GRUPO else [llave]
+    va = d[d["periodo"].isin(la)].groupby(keys)["valor"].sum()
+    vb = d[d["periodo"].isin(lb)].groupby(keys)["valor"].sum()
+    delta = va.sub(vb, fill_value=0)
+    delta.index = [" · ".join(map(str, k)) if isinstance(k, tuple) else str(k) for k in delta.index]
+    delta = delta[delta.abs() >= 1]
+    if delta.empty:
+        st.caption("Sin cambios entre los dos periodos.")
+        return
+    delta = delta.reindex(delta.abs().sort_values(ascending=False).index)
+    top = delta.head(8).copy()
+    if len(delta) > 8:
+        top[f"Otros ({len(delta) - 8})"] = delta.iloc[8:].sum()
+    tot_a, tot_b = va.sum(), vb.sum()
+    fig = go.Figure(go.Waterfall(
+        x=[nb] + list(top.index) + [na], measure=["absolute"] + ["relative"] * len(top) + ["total"],
+        y=[tot_b / 1e6] + list(top.values / 1e6) + [tot_a / 1e6],
+        text=[millones(tot_b)] + [("+" if v > 0 else "") + millones(v) for v in top.values] + [millones(tot_a)],
+        textposition="outside", cliponaxis=False,
+        hovertemplate="%{x}<br>%{text}<extra></extra>",
+        increasing=dict(marker=dict(color="#D92D20")), decreasing=dict(marker=dict(color="#16A34A")),
+        totals=dict(marker=dict(color="#1B5E20")),
+        connector=dict(line=dict(color="rgba(120,120,120,0.45)", dash="dot"))))
+    fig.update_layout(height=400, separators=",.", showlegend=False, margin=dict(l=10, r=10, t=30, b=10),
+                      plot_bgcolor="rgba(0,0,0,0)", yaxis=dict(title="Millones", gridcolor="rgba(128,128,128,0.2)"))
+    st.plotly_chart(fig, width="stretch", key="puente_graf")
+    cambio = tot_a - tot_b
+    var_t = variacion(tot_a, tot_b)
+    nombres_top = [n for n in top.index if not n.startswith("Otros (")][:3]
+    detalle = ", ".join(f"**{n}** ({'+' if top[n] > 0 else ''}{millones(top[n])})" for n in nombres_top)
+    st.markdown(f"El gasto {'subió' if cambio > 0 else 'bajó'} **{millones(abs(cambio))}**"
+                f"{f' ({porcentaje(var_t)})' if var_t is not None else ''} de {nb} a {na}. "
+                f"Lo que más pesó: {detalle}.")
+    st.caption("Barras verdes oscuras = total de cada periodo · rojo = lo que hizo subir el gasto · "
+               "verde claro = lo que lo hizo bajar. Ordenado de mayor a menor efecto.")
 
 
 titulo_vista = "Grupo AGROCACAY + KAHAI" if vista == GRUPO else vista
@@ -764,6 +855,9 @@ with pest[0]:
     st.subheader("Por centro de costo")
     llaves = ["empresa", "ceco"] if vista == GRUPO else ["ceco"]
     mostrar_comparativa(tabla_comparativa(df, llaves), {"empresa": "Empresa", "ceco": "CECO"})
+    st.caption("% sombreado: más oscuro = pesa más en el gasto · ▲ rojo = el gasto subió · ▼ verde = bajó · "
+               "con fondo de color = cambio importante (CECO con 10 % o más del gasto y variación de ± 20 % o más).")
+    puente_variacion(df)
 
     # ---- Rubros que más se movieron
     llaves_r = ["empresa", "ceco", "rubro"]
