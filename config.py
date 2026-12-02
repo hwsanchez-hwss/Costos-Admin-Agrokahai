@@ -128,7 +128,7 @@ GERENTES = ["Alberto", "Camilo"]
 NATURALEZAS_POR_DEFECTO = ["Operativo", "Intercompañía"]
 
 # Color fijo de cada empresa en las gráficas
-COLOR_EMPRESA = {"AGROCACAY": "#2a78d6", "KAHAI": "#eb6834"}
+COLOR_EMPRESA = {"AGROCACAY": "#257de0", "KAHAI": "#f47230"}
 
 # ---------------------------------------------------------------
 # 6. COSTO UNITARIO (por ahora solo la parte agrícola: AGROCACAY)

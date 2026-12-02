@@ -180,11 +180,11 @@ st.markdown(f"""
         border:1px solid #E3E8E2 !important; margin:0 !important; background:#F7F9F7 !important; justify-content:flex-start; }}
   .st-key-f_empresa [role="radiogroup"] > button p {{ font-weight:600; letter-spacing:0.3px; color:#344054 !important; }}
   .st-key-f_empresa [role="radiogroup"] > button::before {{ content:""; width:9px; height:9px; border-radius:50%;
-        margin-right:8px; flex:none; background:#2a78d6; box-shadow:0 0 0 3px rgba(42,120,214,0.15); }}
-  .st-key-f_empresa [role="radiogroup"] > button:nth-child(2)::before {{ background:#eb6834;
+        margin-right:8px; flex:none; background:#257de0; box-shadow:0 0 0 3px rgba(37,125,224,0.15); }}
+  .st-key-f_empresa [role="radiogroup"] > button:nth-child(2)::before {{ background:#f47230;
         box-shadow:0 0 0 3px rgba(235,104,52,0.15); }}
   .st-key-f_empresa [role="radiogroup"] > button:nth-child(3)::before {{
-        background:linear-gradient(135deg, #2a78d6 50%, #eb6834 50%); box-shadow:0 0 0 3px rgba(27,94,32,0.12); }}
+        background:linear-gradient(135deg, #257de0 50%, #f47230 50%); box-shadow:0 0 0 3px rgba(27,94,32,0.12); }}
 
   .st-key-barra_filtros .st-key-f_empresa [role="radiogroup"] > button:is([data-selected="true"],[aria-checked="true"],[kind$="Active"]) {{ background:var(--acento) !important;
         border-color:var(--acento) !important; box-shadow:0 4px 12px -4px var(--acento); }}
@@ -324,9 +324,9 @@ def mover(periodo, meses):
 # ===============================================================
 BLOQUES = ["Mano de obra (nómina)", "Mano de obra al contrato", "Otros costos",
            "Intercompañía", "Financiero", "Inversión"]
-COLOR_BLOQUE = {"Mano de obra (nómina)": "#2a78d6", "Mano de obra al contrato": "#eb6834",
-                "Otros costos": "#1baf7a", "Intercompañía": "#eda100", "Financiero": "#e87ba4",
-                "Inversión": "#008300"}
+COLOR_BLOQUE = {"Mano de obra (nómina)": "#257de0", "Mano de obra al contrato": "#f47230",
+                "Otros costos": "#00b894", "Intercompañía": "#f2a600", "Financiero": "#ee7fac",
+                "Inversión": "#6a4ce2"}
 
 
 def clasificar_bloque(d):
@@ -883,10 +883,13 @@ with pest[0]:
         g2, orden_s, colores_s = _series(g_)
         g2 = g2.assign(eje=g2["periodo"].map(x_de))
         tb_ = g2.pivot_table(index="eje", columns="serie", values="valor", aggfunc="sum").reindex(x_orden).fillna(0)
-        opac = [0.5] * (len(x_orden) - 1) + [1.0] if resaltar_ultima else 1.0
+        opac = [0.78] * (len(x_orden) - 1) + [1.0] if resaltar_ultima else 1.0
+        if resaltar_ultima and len(x_orden):     # franja suave detrás del año en curso
+            fig_.add_vrect(x0=len(x_orden) - 1.5, x1=len(x_orden) - 0.5, fillcolor="rgba(27,94,32,0.07)",
+                           line_width=0, layer="below")
         for col in [c for c in orden_s if c in tb_.columns]:
             fig_.add_bar(x=x_orden, y=tb_[col] / 1e6, name=col, marker=dict(color=colores_s.get(col, "#9a9893"),
-                         opacity=opac, line=dict(width=0)),
+                         opacity=opac, line=dict(width=1.5, color="#FFFFFF")),
                          hovertemplate="%{x}<br>" + col + ": %{y:,.1f} M<extra></extra>")
         return tb_.sum(axis=1)
 
@@ -1712,7 +1715,7 @@ def mostrar_procesamiento_kahai(lugar_tit=None):
     sec_g = st.segmented_control("Graficar", secciones, default=secciones[-1], key="kpk_sec") or secciones[-1]
     apilar = len(lineas_total(sec_g)) > 1          # las líneas que se suman van apiladas, con el total encima
     lin_g = lineas_total(sec_g) if apilar else [l for l in lineas if l["seccion"] == sec_g]
-    paleta = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#6250d6", "#008300", "#e34948"]
+    paleta = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#6a4ce2", "#008a17", "#ec4647"]
     fig = go.Figure()
     for i, l in enumerate(lin_g):
         ys = [cpk(l["costo"], l["divisor"], a)[0] for a in anios_p]
@@ -1903,7 +1906,7 @@ def mostrar_lotes_aceite(a_ref, kg):
     def color_r(r):
         if r is None:
             return "#D1D5DB"
-        return "#1baf7a" if r >= prom - 0.02 else ("#eda100" if r >= prom - 0.07 else "#e34948")
+        return "#00b894" if r >= prom - 0.02 else ("#f2a600" if r >= prom - 0.07 else "#ec4647")
     xs = [lt_g["anio"].astype(str).tolist(), lt_g["lote"].astype(str).tolist()]
     ys = [r if r is not None else 0.012 for r in rs]   # sin pareja nuez-aceite: barrita gris con aviso
     textos = []
@@ -2103,7 +2106,7 @@ def mostrar_cultivo_kahai():
     g = g.loc[g.sum(axis=1).sort_values(ascending=False).index]
     if not todos_l and len(g) > 6:
         g = pd.concat([g.iloc[:6], g.iloc[6:].sum().to_frame("Otros").T])
-    paleta = ["#1B5E20", "#eb6834", "#2a78d6", "#9CA3AF", "#eda100", "#e87ba4", "#6250d6"]
+    paleta = ["#1B5E20", "#f47230", "#257de0", "#9CA3AF", "#f2a600", "#ee7fac", "#6a4ce2"]
     fig = go.Figure()
     for i, (nombre, fila) in enumerate(g.iterrows()):
         fig.add_bar(x=[etq(a) for a in g.columns], y=fila.values / 1e6, name=LOTES_KAHAI.get(nombre, nombre),
@@ -3165,7 +3168,7 @@ with pest[2]:
                 elegidos = st.multiselect("Graficar", opciones + ["TOTAL"], default=opciones[:5], placeholder="Elija qué graficar")
                 if elegidos:
                     fig = go.Figure()
-                    paleta = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"]
+                    paleta = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]
                     for i, nombre in enumerate(elegidos):
                         fila = tabla_cu[tabla_cu[ver] == nombre].iloc[0]
                         fig.add_scatter(x=cols_cu, y=[fila[c] for c in cols_cu], mode="lines+markers", name=nombre,
