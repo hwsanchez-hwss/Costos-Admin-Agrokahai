@@ -3370,7 +3370,8 @@ GRUPOS_FINCA = [
     ("Administrativo", "Horas de campo", "La administración sigue a la gente que se dirige: horas de trabajo de cada finca."),
     ("Infraestructura", "Horas de campo", "Campamento, bodega, taller, vías: según quién usa esos servicios."),
     ("Activos · maquinaria y vehículos", "Horas de máquina", "Según las horas de tractor e implementos en cada finca."),
-    ("Activos · compra de finca", "Árboles (censo)", "⚠️ Por confirmar: si es la compra de un predio, va completa a esa finca."),
+    ("Activos · compra de finca", "Todo a Matalarga", "Activo 'Finca' de 2019 (3.504 M): compra del predio Matalarga, "
+     "confirmada por Wal el 10/12/2026. Va completa a Matalarga."),
     ("Activos · otros", "Árboles (censo)", "Resto de activos: según los árboles de cada finca."),
     ("Financiero", "Capital invertido", "Intereses y gastos financieros: según lo invertido acumulado en cada finca hasta el año anterior."),
 ]
@@ -3510,7 +3511,8 @@ def mostrar_fincas():
     # Rango: % Matalarga si todo lo repartible se reparte con un solo inductor
     rango = []
     for nom_i in ("Árboles (censo)", "Horas de campo", "Horas de máquina"):
-        rr = repartir_fincas(ag, ind, lf, {g_: nom_i for g_, _, _ in GRUPOS_FINCA}, usar_et)
+        rr = repartir_fincas(ag, ind, lf, {g_: (reglas[g_] if g_ == "Activos · compra de finca" else nom_i)
+                                           for g_, _, _ in GRUPOS_FINCA}, usar_et)
         rr = rr if a_sel == "Todos" else rr[rr["anio"] == int(a_sel)]
         if rr["valor"].sum():
             rango.append(rr[rr["finca"] == "MATALARGA"]["valor"].sum() / rr["valor"].sum())
