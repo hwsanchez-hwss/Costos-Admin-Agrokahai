@@ -3465,124 +3465,206 @@ def repartir_fincas(ag, ind, lf, reglas, usar_etiqueta):
     return pd.concat(partes, ignore_index=True)
 
 
+ESCENARIOS_FINCA = {
+    "🎯 Recomendado": ("Cada gasto con el dato que mejor lo explica: siembra por árboles sembrados, el día a día por horas "
+                       "de trabajo, la maquinaria por horas de tractor y lo financiero por lo invertido en cada finca.", None),
+    "🌳 Por árboles": ("Lo más simple de explicar: todo lo compartido se divide según cuántos árboles tiene cada finca ese año.",
+                       "Árboles (censo)"),
+    "👷 Por trabajo": ("Según dónde se trabajó: todo lo compartido se divide por las horas de campo registradas en cada finca "
+                       "(la maquinaria, por horas de tractor).", "Horas de campo"),
+}
+
+
+def _reglas_escenario(nombre):
+    """Inductor de cada grupo según el escenario. La compra de Matalarga (confirmada) siempre va a Matalarga."""
+    base_ = ESCENARIOS_FINCA[nombre][1]
+    reglas_ = {}
+    for g_, defecto, _ in GRUPOS_FINCA:
+        if g_ == "Activos · compra de finca" or base_ is None:
+            reglas_[g_] = defecto
+        elif g_ == "Activos · maquinaria y vehículos" and base_ == "Horas de campo":
+            reglas_[g_] = "Horas de máquina"
+        else:
+            reglas_[g_] = base_
+    return reglas_
+
+
 def mostrar_fincas():
     ag = datos[(datos["empresa"] == "AGROCACAY") & datos["tipo"].isin(tipos)]
     ind, lf = _inductores_finca(VERSION_DATOS)
-    st.markdown("### 🏞️ Costo de AGROCACAY por finca · Cimarrón y Matalarga")
+    st.markdown("""<style>
+      .st-key-fin_card { background:#FFFFFF; border:1px solid #E3E8E2; border-radius:18px; padding:1rem 1.2rem 0.6rem 1.2rem;
+            box-shadow:0 14px 32px -20px rgba(16,24,40,0.25); position:relative; overflow:hidden; }
+      .st-key-fin_card::before { content:""; position:absolute; left:0; right:0; top:0; height:4px;
+            background:linear-gradient(90deg, #00b894 0%, #00b894 50%, #6a4ce2 50%, #6a4ce2 100%); }
+      .fin-eyebrow { font-size:0.74rem; letter-spacing:0.12em; text-transform:uppercase; color:#1B5E20; font-weight:700; }
+      .fin-esc { font-size:0.9rem; color:#4B5563; margin:0.1rem 0 0.4rem 0; }
+      .fin-split { display:flex; height:74px; border-radius:16px; overflow:hidden; margin:0.6rem 0 0.2rem 0;
+            box-shadow: inset 0 0 0 1px rgba(0,0,0,0.04); }
+      .fin-split > div { display:flex; flex-direction:column; justify-content:center; padding:0 1.1rem; color:#fff;
+            min-width:150px; transition:flex 0.4s ease; }
+      .fin-split .n { font-size:0.78rem; letter-spacing:0.08em; text-transform:uppercase; opacity:0.9; font-weight:600; }
+      .fin-split .v { font-size:1.45rem; font-weight:800; line-height:1.1; }
+      .fin-split .s { font-size:0.8rem; opacity:0.92; }
+      .fin-regla { position:relative; height:26px; margin:0 0 0.3rem 0; }
+      .fin-regla .t { position:absolute; top:0; transform:translateX(-50%); font-size:0.72rem; color:#6B7280;
+            white-space:nowrap; text-align:center; }
+      .fin-regla .t b { display:block; color:#374151; }
+      .fin-chips { display:flex; gap:0.5rem; flex-wrap:wrap; margin:0.5rem 0 0.2rem 0; }
+      .fin-chip { background:#F6F8F5; border:1px solid #E7ECE6; border-radius:999px; padding:0.25rem 0.75rem;
+            font-size:0.82rem; color:#374151; }
+      .fin-chip b { color:#111827; }
+    </style>""", unsafe_allow_html=True)
+    st.markdown("### 🏞️ ¿Cuánto le cuesta cada finca a AGROCACAY?")
     if ag.empty:
         st.info("No hay datos de AGROCACAY con los filtros elegidos.")
         return
     if ind.empty or lf.empty:
-        st.warning("Faltan los inductores de la app de Campo. En el PC corra `python motor_costo_unitario.py` "
-                   "(al final calcula el reparto por finca y lo sube a la nube).")
+        st.warning("Faltan los datos de la app de Campo. En el PC corra `python motor_costo_unitario.py` "
+                   "(al final los sube a la nube; la app los ve en unos 2 minutos).")
         return
-    st.caption("Lo que ya está cargado a un lote va directo a su finca. Lo demás se reparte con un **inductor** por grupo "
-               "(árboles, horas, siembra, capital…), año por año, con los datos de la app de Campo. "
-               "Ajuste las reglas y todo se recalcula. Incluye todas las naturalezas (operativo, financiero, inversión e "
-               "intercompañía); respeta el filtro de Tipo de arriba.")
 
-    # ---- Reglas (ajustables)
-    with st.container(key="cab_fincas", border=True):
-        st.markdown("**⚙️ Reglas de reparto** · elija el inductor de cada grupo")
+    tarjeta = st.container(key="fin_card")
+    tarjeta.markdown('<div class="fin-eyebrow">① Elija cómo repartir lo compartido</div>', unsafe_allow_html=True)
+    c_e, c_a = tarjeta.columns([3.2, 1.0], vertical_alignment="bottom")
+    esc = c_e.segmented_control("Escenario", list(ESCENARIOS_FINCA), default="🎯 Recomendado", key="fin_esc",
+                                label_visibility="collapsed") or "🎯 Recomendado"
+
+    # Ajuste fino (opcional): parte del escenario elegido; si se cambia algo, queda "personalizado"
+    reglas = _reglas_escenario(esc)
+    with tarjeta.expander("⚙️ Ajuste fino (opcional)"):
+        st.caption("Parte del escenario elegido. Cambie el dato de reparto de un grupo solo si tiene una razón.")
         opciones = list(INDUCTORES)
-        reglas = {}
         cols = st.columns(3)
-        for i_, (g_, defecto, ayuda) in enumerate(GRUPOS_FINCA):
-            reglas[g_] = cols[i_ % 3].selectbox(g_, opciones, index=opciones.index(defecto), key=f"fin_regla|{g_}",
-                                                help=ayuda)
-        c1, c0, c2 = st.columns([1.25, 0.9, 2.6], vertical_alignment="center")
-        con_fin = c0.toggle("Incluir financiero", value=True, key="fin_con_fin",
+        for i_, (g_, _, ayuda) in enumerate(GRUPOS_FINCA):
+            reglas[g_] = cols[i_ % 3].selectbox(g_, opciones, index=opciones.index(reglas[g_]),
+                                                key=f"fin_regla|{esc}|{g_}", help=ayuda)
+        t1, t2 = st.columns(2)
+        con_fin = t1.toggle("Incluir gasto financiero", value=True, key="fin_con_fin",
                             help="Intereses y gastos financieros (el grupo más grande). Apáguelo para ver solo la operación.")
-        usar_et = c1.toggle("Ubicación finca = directo", value=True, key="fin_etiqueta",
-                            help="Lo que la contabilidad cargó con ubicación CIMARRON o MATALARGA (sin lote) se toma como "
-                                 "de esa finca. Apáguelo si esa ubicación se usó por defecto y no es real.")
+        usar_et = t2.toggle("Ubicación CIMARRON / MATALARGA = directo", value=True, key="fin_etiqueta",
+                            help="Lo que la contabilidad cargó con ubicación de finca (sin lote) se toma como de esa finca.")
+    personal = reglas != _reglas_escenario(esc)
+    tarjeta.markdown(f'<div class="fin-esc">{ESCENARIOS_FINCA[esc][0]}'
+                     + (' <b style="color:#93370D">· con ajustes propios</b>' if personal else "") + '</div>',
+                     unsafe_allow_html=True)
 
     if not con_fin:
         ag = ag[ag["ceco"].str.upper() != "FINANCIERO"]
     rep = repartir_fincas(ag, ind, lf, reglas, usar_et)
     anios_r = sorted(rep["anio"].unique())
-    a_sel = c2.segmented_control("Año", ["Todos"] + [str(a) for a in anios_r[::-1]], default=str(anios_r[-1]),
-                                 key="fin_anio") or str(anios_r[-1])
-    r_ = rep if a_sel == "Todos" else rep[rep["anio"] == int(a_sel)]
+    a_sel = c_a.selectbox("Año", [str(a) for a in anios_r[::-1]] + ["Todos"], index=0, key="fin_anio")
+    filtra = (lambda d_: d_) if a_sel == "Todos" else (lambda d_: d_[d_["anio"] == int(a_sel)])
+    r_ = filtra(rep)
     tot_f = r_.groupby("finca")["valor"].sum().reindex(FINCAS_AC).fillna(0)
     total = tot_f.sum()
+    if not total:
+        st.info("Sin gasto en ese periodo.")
+        return
     dir_ = r_[r_["forma"].str.startswith("Directo")]["valor"].sum()
-
-    # Rango: % Matalarga si todo lo repartible se reparte con un solo inductor
-    rango = []
-    for nom_i in ("Árboles (censo)", "Horas de campo", "Horas de máquina"):
-        rr = repartir_fincas(ag, ind, lf, {g_: (reglas[g_] if g_ == "Activos · compra de finca" else nom_i)
-                                           for g_, _, _ in GRUPOS_FINCA}, usar_et)
-        rr = rr if a_sel == "Todos" else rr[rr["anio"] == int(a_sel)]
-        if rr["valor"].sum():
-            rango.append(rr[rr["finca"] == "MATALARGA"]["valor"].sum() / rr["valor"].sum())
     arb = ind[ind["inductor"] == "arboles"].pivot_table(index="anio", columns="finca", values="valor", aggfunc="sum")
-    k = st.columns(4)
-    for j_, f_ in enumerate(FINCAS_AC):
+
+    # ---- ② La balanza: barra partida + marcas de los otros escenarios
+    otros = {}
+    for e_ in ESCENARIOS_FINCA:
+        rr = filtra(rep if (e_ == esc and not personal) else repartir_fincas(ag, ind, lf, _reglas_escenario(e_), usar_et))
+        if rr["valor"].sum():
+            otros[e_] = rr[rr["finca"] == "MATALARGA"]["valor"].sum() / rr["valor"].sum()
+    pm = tot_f["MATALARGA"] / total
+
+    def bloque(f_, pct_):
         extra = ""
         if a_sel != "Todos" and int(a_sel) in arb.index and arb.loc[int(a_sel)].get(f_, 0):
             extra = f" · ${pesos(tot_f[f_] / arb.loc[int(a_sel)][f_])} por árbol"
-        k[j_].metric(f"{NOM_FINCA[f_]} · {a_sel if a_sel != 'Todos' else 'todos los años'}", millones(tot_f[f_]),
-                     (f"{tot_f[f_] / total:.1%} del gasto".replace(".", ",") + extra) if total else None,
-                     delta_color="off", delta_arrow="off",
-                     help="Costo por árbol = gasto de la finca ÷ árboles del censo de ese año.")
-    k[2].metric("Matalarga · rango según inductor", f"{min(rango):.0%} – {max(rango):.0%}" if rango else "—",
-                "si todo se repartiera por árboles, horas o máquina", delta_color="off", delta_arrow="off")
-    k[3].metric("Identificado directo", f"{dir_ / total:.0%}" if total else "—",
-                f"{millones(dir_)} con lote o finca en contabilidad", delta_color="off", delta_arrow="off")
+        return (f'<div style="flex:{max(pct_, 0.12):.3f};background:{COLOR_FINCA[f_]}"><span class="n">{NOM_FINCA[f_]}</span>'
+                f'<span class="v">{millones(tot_f[f_])}</span><span class="s">{pct_:.0%} del gasto{extra}</span></div>')
+    pastillas = "".join(
+        f'<span class="fin-chip" style="{"background:#ECFDF3;border-color:#1B5E20;" if e_ == esc and not personal else ""}">'
+        f'{e_}: <b>{v_:.0%}</b></span>' for e_, v_ in otros.items())
+    st.markdown(f'<div class="fin-eyebrow" style="margin-top:1rem">② Así queda {"" if a_sel == "Todos" else a_sel}'
+                f'{" (todos los años)" if a_sel == "Todos" else ""}</div>'
+                f'<div class="fin-split">{bloque("CIMARRON", 1 - pm)}{bloque("MATALARGA", pm)}</div>'
+                f'<div class="fin-chips"><span style="font-size:0.8rem;color:#6B7280;align-self:center">'
+                f'Lo de Matalarga en cada escenario:</span>{pastillas}</div>'
+                f'<div class="fin-chips"><span class="fin-chip">Total AGROCACAY: <b>{millones(total)}</b></span>'
+                f'<span class="fin-chip">Ya identificado en contabilidad (con lote o finca): <b>{dir_ / total:.0%}</b> · '
+                f'{millones(dir_)}</span></div>', unsafe_allow_html=True)
 
-    # ---- Gráfica por año
+    # ---- ③ El camino de cada peso: Sankey grupo → finca
+    st.markdown('<div class="fin-eyebrow" style="margin-top:1.2rem">③ De dónde sale el gasto de cada finca</div>',
+                unsafe_allow_html=True)
+    sg = r_.groupby(["grupo", "finca"])["valor"].sum()
+    grupos_v = [g_ for g_, _, _ in GRUPOS_FINCA if g_ in sg.index.get_level_values(0) and sg[g_].sum() > 0]
+    grupos_v = sorted(grupos_v, key=lambda g_: -sg[g_].sum())
+    etiquetas = [f"{g_} · {millones(sg[g_].sum())}" for g_ in grupos_v] + \
+                [f"{NOM_FINCA[f_]} · {millones(tot_f[f_])}" for f_ in FINCAS_AC]
+    src, dst, val, col, hov = [], [], [], [], []
+    rgba = {"CIMARRON": "rgba(0,184,148,0.38)", "MATALARGA": "rgba(106,76,226,0.38)"}
+    for i_, g_ in enumerate(grupos_v):
+        for j_, f_ in enumerate(FINCAS_AC):
+            v_ = float(sg.get((g_, f_), 0))
+            if v_ > 0:
+                src.append(i_); dst.append(len(grupos_v) + j_); val.append(v_ / 1e6); col.append(rgba[f_])
+                hov.append(f"{g_} → {NOM_FINCA[f_]}: {millones(v_)} ({v_ / sg[g_].sum():.0%} del grupo)<br>"
+                           f"Reparto: {reglas.get(g_, '')}")
+    fig_s = go.Figure(go.Sankey(
+        arrangement="snap", valueformat=",.1f", valuesuffix=" M",
+        node=dict(label=etiquetas, pad=14, thickness=16, line=dict(width=0),
+                  color=["#9CA3AF"] * len(grupos_v) + [COLOR_FINCA[f_] for f_ in FINCAS_AC]),
+        link=dict(source=src, target=dst, value=val, color=col, customdata=hov, hovertemplate="%{customdata}<extra></extra>")))
+    fig_s.update_layout(height=max(300, 42 * len(grupos_v) + 60), margin=dict(l=4, r=4, t=8, b=8), separators=",.",
+                        font=dict(size=12), paper_bgcolor="rgba(0,0,0,0)")
+    st.plotly_chart(fig_s, width="stretch", key="fin_sankey", config={"displayModeBar": False})
+    st.caption("Cada banda es dinero: su grosor es cuánto, su color a qué finca va. Pase el mouse para ver el detalle.")
+
+    # ---- ④ Año por año
+    st.markdown('<div class="fin-eyebrow" style="margin-top:1rem">④ Año por año</div>', unsafe_allow_html=True)
     py = rep.pivot_table(index="anio", columns="finca", values="valor", aggfunc="sum").reindex(columns=FINCAS_AC).fillna(0)
     fig = go.Figure()
     for f_ in FINCAS_AC:
         fig.add_bar(x=[str(a) for a in py.index], y=py[f_] / 1e6, name=NOM_FINCA[f_],
                     marker=dict(color=COLOR_FINCA[f_], line=dict(width=1.5, color="#FFFFFF")),
                     hovertemplate=NOM_FINCA[f_] + " %{x}: %{y:,.1f} M<extra></extra>")
-    for a_, fila in py.iterrows():
+    for i_a, (a_, fila) in enumerate(py.iterrows()):
         t_ = fila.sum()
-        if t_:
-            fig.add_annotation(x=str(a_), y=t_ / 1e6, yshift=12, showarrow=False, font=dict(size=11, color="#4B5563"),
-                               text=f"M {fila['MATALARGA'] / t_:.0%}")
-    fig.update_layout(barmode="stack", height=330, separators=",.", bargap=0.35, barcornerradius=5,
-                      plot_bgcolor="rgba(0,0,0,0)", margin=dict(l=6, r=6, t=40, b=6),
-                      title=dict(text="Gasto por finca y año (millones) · encima: % de Matalarga", font=dict(size=14)),
-                      legend=dict(orientation="h", y=1.12, x=0.55),
-                      yaxis=dict(gridcolor="rgba(128,128,128,0.15)", ticksuffix=" M"))
+        if t_:      # posición (no el texto del año): si no, plotly toma "2026" como número y deforma el eje
+            fig.add_annotation(x=i_a, y=t_ / 1e6, yshift=12, showarrow=False, font=dict(size=11, color="#4B5563"),
+                               text=(f"<b>{fila['MATALARGA'] / t_:.0%}</b>" if str(a_) == a_sel
+                                     else f"{fila['MATALARGA'] / t_:.0%}"))
+    fig.update_xaxes(type="category", range=[-0.5, len(py) - 0.5])
+    fig.update_layout(barmode="stack", height=300, separators=",.", bargap=0.35, barcornerradius=5,
+                      plot_bgcolor="rgba(0,0,0,0)", margin=dict(l=6, r=6, t=30, b=6),
+                      legend=dict(orientation="h", y=1.14, x=0), yaxis=dict(gridcolor="rgba(128,128,128,0.15)", ticksuffix=" M"))
     st.plotly_chart(fig, width="stretch", key="fin_graf", config={"displayModeBar": False})
+    st.caption("Encima de cada barra: el porcentaje que le toca a Matalarga.")
 
-    # ---- Tabla por grupo
+    # ---- Detalle y descarga
     t = r_.assign(tipo_r=np.where(r_["forma"].str.startswith("Directo"), "Directo", "Repartido")).pivot_table(
         index="grupo", columns=["finca", "tipo_r"], values="valor", aggfunc="sum").fillna(0)
     filas = []
-    for g_, _, _ in GRUPOS_FINCA:
-        if g_ not in t.index:
-            continue
+    for g_ in grupos_v:
         fila = {"Grupo": g_}
         for f_ in FINCAS_AC:
             for tp in ("Directo", "Repartido"):
-                fila[f"{NOM_FINCA[f_]} · {tp.lower()}"] = float(t.loc[g_].get((f_, tp), 0))
+                fila[f"{NOM_FINCA[f_]} · {tp.lower()}"] = float(t.loc[g_].get((f_, tp), 0)) if g_ in t.index else 0.0
             fila[f"{NOM_FINCA[f_]} · total"] = fila[f"{NOM_FINCA[f_]} · directo"] + fila[f"{NOM_FINCA[f_]} · repartido"]
         tg = fila["Cimarrón · total"] + fila["Matalarga · total"]
-        fila["Total"] = tg
-        fila["% Matalarga"] = fila["Matalarga · total"] / tg if tg else None
-        fila["Inductor"] = reglas[g_]
+        fila.update({"Total": tg, "% Matalarga": fila["Matalarga · total"] / tg if tg else None, "Se reparte por": reglas[g_]})
         filas.append(fila)
-    tb = pd.DataFrame(filas).sort_values("Total", ascending=False)
-    tot_row = {c_: tb[c_].sum() for c_ in tb.columns if c_ not in ("Grupo", "% Matalarga", "Inductor")}
-    tot_row.update({"Grupo": "TOTAL", "Inductor": "",
+    tb = pd.DataFrame(filas)
+    tot_row = {c_: tb[c_].sum() for c_ in tb.columns if c_ not in ("Grupo", "% Matalarga", "Se reparte por")}
+    tot_row.update({"Grupo": "TOTAL", "Se reparte por": "",
                     "% Matalarga": tot_row["Matalarga · total"] / tot_row["Total"] if tot_row["Total"] else None})
     tb = pd.concat([tb, pd.DataFrame([tot_row])], ignore_index=True)
-    orden_c = ["Grupo", "Total", "Cimarrón · total", "Matalarga · total", "% Matalarga", "Inductor",
+    orden_c = ["Grupo", "Total", "Cimarrón · total", "Matalarga · total", "% Matalarga", "Se reparte por",
                "Cimarrón · directo", "Cimarrón · repartido", "Matalarga · directo", "Matalarga · repartido"]
     tb = tb[orden_c]
-    num_c = [c_ for c_ in orden_c if c_ not in ("Grupo", "% Matalarga", "Inductor")]
-    st.dataframe(tb.style.format(pesos, subset=num_c).format(lambda v: "—" if v is None or pd.isna(v) else
-                                                              f"{v:.1%}".replace(".", ","), subset=["% Matalarga"])
-                 .apply(lambda r: ["font-weight:bold" if r["Grupo"] == "TOTAL" else "" for _ in r], axis=1),
-                 hide_index=True, width="stretch", height=35 * (len(tb) + 1) + 3)
-
-    # ---- Inductores usados (transparencia)
-    with st.expander("📐 Ver los inductores año por año (% de Matalarga)"):
+    with st.expander("📋 Ver la tabla detallada y los datos de reparto"):
+        num_c = [c_ for c_ in orden_c if c_ not in ("Grupo", "% Matalarga", "Se reparte por")]
+        st.dataframe(tb.style.format(pesos, subset=num_c).format(lambda v: "—" if v is None or pd.isna(v) else
+                                                                  f"{v:.1%}".replace(".", ","), subset=["% Matalarga"])
+                     .apply(lambda r: ["font-weight:bold" if r["Grupo"] == "TOTAL" else "" for _ in r], axis=1),
+                     hide_index=True, width="stretch", height=35 * (len(tb) + 1) + 3)
         nombres_i = {"arboles": "Árboles (censo)", "horas": "Horas de campo", "horas_maquina": "Horas de máquina",
                      "siembra": "Árboles sembrados"}
         pi = ind.pivot_table(index="anio", columns=["inductor", "finca"], values="valor", aggfunc="sum").fillna(0)
@@ -3592,10 +3674,11 @@ def mostrar_fincas():
                 x = pi[k_].reindex(columns=FINCAS_AC).fillna(0)
                 out[n_] = (x["MATALARGA"] / x.sum(axis=1)).where(x.sum(axis=1) > 0)
         out.index = out.index.astype(str)
+        st.markdown("**% de Matalarga en cada dato de reparto, año por año** (fuente: app de Campo)")
         st.dataframe(out.reset_index().rename(columns={"anio": "Año"}).style.format(
             lambda v: "—" if pd.isna(v) else f"{v:.0%}", subset=list(out.columns)), hide_index=True, width="stretch")
-        st.caption(f"Fuente: {ind['fuente'].iloc[0] if 'fuente' in ind else 'app de Campo'}. Capital invertido = gasto "
-                   "acumulado de cada finca (sin financiero) hasta el año anterior.")
+        st.caption("Capital invertido = gasto acumulado de cada finca (sin financiero) hasta el año anterior. "
+                   "La compra del predio Matalarga (2019, 3.504 M) va completa a Matalarga.")
 
     def excel_fincas():
         salida = io.BytesIO()
