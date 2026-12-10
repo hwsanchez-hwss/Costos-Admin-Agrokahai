@@ -753,7 +753,7 @@ with encabezado:
         st.warning(aviso, icon="⏳")
 
 pest = st.tabs(["📊 Resumen", "🗓️ Tabla mensual", "🧮 Costo unitario", "👔 Gerentes", "🔄 Intercompañía",
-               "📋 Movimientos", "📥 Cargas"])
+               "🏞️ Fincas", "📋 Movimientos", "📥 Cargas"])
 
 
 # ===============================================================
@@ -3352,10 +3352,265 @@ with pest[4]:
                      hide_index=True, width="stretch")
 
 
+
+# ===============================================================
+# 7b. PESTAÑA FINCAS: reparto del gasto de AGROCACAY entre CIMARRON y MATALARGA
+# ===============================================================
+FINCAS_AC = ["CIMARRON", "MATALARGA"]
+COLOR_FINCA = {"CIMARRON": "#00b894", "MATALARGA": "#6a4ce2"}
+NOM_FINCA = {"CIMARRON": "Cimarrón", "MATALARGA": "Matalarga"}
+INDUCTORES = {"Árboles (censo)": "arboles", "Horas de campo": "horas", "Horas de máquina": "horas_maquina",
+              "Árboles sembrados": "siembra", "Capital invertido": "capital", "50 / 50": "mitad",
+              "Todo a Cimarrón": "CIMARRON", "Todo a Matalarga": "MATALARGA"}
+# Grupos de reparto: (nombre, inductor por defecto, explicación)
+GRUPOS_FINCA = [
+    ("Árboles para sembrar", "Árboles sembrados", "Siembra · Árboles (en su mayoría comprados a KAHAI): a la finca donde se sembraron ese año."),
+    ("Siembra (labores)", "Árboles sembrados", "Resto de Siembra: hoyos, plantación, riego de siembra."),
+    ("Cultivo y cosecha sin lote", "Horas de campo", "Nutrición, MIAR, riego… cargado sin lote: según el trabajo hecho en cada finca."),
+    ("Administrativo", "Horas de campo", "La administración sigue a la gente que se dirige: horas de trabajo de cada finca."),
+    ("Infraestructura", "Horas de campo", "Campamento, bodega, taller, vías: según quién usa esos servicios."),
+    ("Activos · maquinaria y vehículos", "Horas de máquina", "Según las horas de tractor e implementos en cada finca."),
+    ("Activos · compra de finca", "Árboles (censo)", "⚠️ Por confirmar: si es la compra de un predio, va completa a esa finca."),
+    ("Activos · otros", "Árboles (censo)", "Resto de activos: según los árboles de cada finca."),
+    ("Financiero", "Capital invertido", "Intereses y gastos financieros: según lo invertido acumulado en cada finca hasta el año anterior."),
+]
+
+
+def _grupo_finca(r):
+    ceco, rubro, det = str(r["ceco"]).upper(), str(r["rubro"]), str(r["detalle"])
+    if rubro == "Siembra":
+        return "Árboles para sembrar" if det.lower().startswith("arbol") else "Siembra (labores)"
+    if ceco in ("CULTIVO", "COSECHA"):
+        return "Cultivo y cosecha sin lote"
+    if ceco == "ADMINISTRATIVO":
+        return "Administrativo"
+    if ceco == "INFRAESTRUCTURA":
+        return "Infraestructura"
+    if ceco == "ACTIVOS":
+        if rubro in ("Maq. y Equipo", "Vehiculos"):
+            return "Activos · maquinaria y vehículos"
+        return "Activos · compra de finca" if rubro == "Finca" else "Activos · otros"
+    if ceco == "FINANCIERO":
+        return "Financiero"
+    return "Cultivo y cosecha sin lote"
+
+
+@st.cache_data(show_spinner=False)
+def _inductores_finca(version_datos):
+    return F.leer_tabla("agrocacay_inductores_finca"), F.leer_tabla("agrocacay_lote_finca")
+
+
+def repartir_fincas(ag, ind, lf, reglas, usar_etiqueta):
+    """Devuelve cada peso de AGROCACAY repartido entre las fincas: (anio, ceco, rubro, grupo, finca, forma, valor)."""
+    ag = ag.assign(anio=ag["periodo"] // 100)
+    lote_f = dict(zip(lf["lote"].astype(str).str.upper(), lf["finca"]))
+    u = ag["ubicacion"].fillna("").astype(str).str.upper().str.strip()
+    finca = u.map(lote_f)
+    forma = pd.Series(np.where(finca.notna(), "Directo · lote", ""), index=ag.index)
+    if usar_etiqueta:
+        for f_, patron in (("CIMARRON", "CIMARR"), ("MATALARGA", "MATAL")):
+            m = finca.isna() & u.str.contains(patron)
+            finca[m], forma[m] = f_, "Directo · ubicación finca"
+    ag = ag.assign(finca=finca, forma=forma)
+    ag["grupo"] = ag.apply(_grupo_finca, axis=1)
+    directo = ag[ag["finca"].notna()][["anio", "ceco", "rubro", "grupo", "finca", "forma", "valor"]]
+    resto = ag[ag["finca"].isna()].groupby(["anio", "ceco", "rubro", "grupo"], as_index=False)["valor"].sum()
+
+    tab = ind.pivot_table(index="anio", columns=["inductor", "finca"], values="valor", aggfunc="sum")
+
+    def pesos_de(clave, anio):
+        """Participación de cada finca para un inductor y año; si ese año no hay dato, árboles; si no, el más cercano."""
+        if clave in FINCAS_AC:
+            return {f_: float(f_ == clave) for f_ in FINCAS_AC}
+        if clave == "mitad":
+            return {f_: 0.5 for f_ in FINCAS_AC}
+        for k_ in (clave, "arboles"):
+            if k_ not in tab.columns.get_level_values(0):
+                continue
+            serie = tab[k_].reindex(columns=FINCAS_AC).fillna(0)
+            serie = serie[serie.sum(axis=1) > 0]
+            if serie.empty:
+                continue
+            a_ = anio if anio in serie.index else (max([x for x in serie.index if x <= anio], default=serie.index.min()))
+            fila = serie.loc[a_]
+            return (fila / fila.sum()).to_dict()
+        return {f_: 0.5 for f_ in FINCAS_AC}
+
+    partes = [directo]
+    no_fin = resto[resto["grupo"] != "Financiero"]
+    for g_, sub in no_fin.groupby("grupo"):
+        clave = INDUCTORES[reglas[g_]]
+        if clave == "capital":
+            clave = "arboles"
+        for a_, sa in sub.groupby("anio"):
+            w = pesos_de(clave, a_)
+            for f_ in FINCAS_AC:
+                partes.append(sa.assign(finca=f_, forma=f"Repartido · {reglas[g_]}", valor=sa["valor"] * w[f_]))
+    base_cap = pd.concat(partes, ignore_index=True)
+    fin_ = resto[resto["grupo"] == "Financiero"]
+    if len(fin_):
+        clave = INDUCTORES[reglas["Financiero"]]
+        acum = base_cap.pivot_table(index="anio", columns="finca", values="valor", aggfunc="sum").reindex(
+            columns=FINCAS_AC).fillna(0).sort_index().cumsum()
+        for a_, sa in fin_.groupby("anio"):
+            if clave == "capital":
+                prev = acum[acum.index < a_]
+                fila = prev.iloc[-1] if len(prev) else (acum.loc[a_] if a_ in acum.index else None)
+                w = (fila / fila.sum()).to_dict() if fila is not None and fila.sum() > 0 else pesos_de("arboles", a_)
+            else:
+                w = pesos_de(clave, a_)
+            for f_ in FINCAS_AC:
+                partes.append(sa.assign(finca=f_, forma=f"Repartido · {reglas['Financiero']}", valor=sa["valor"] * w[f_]))
+    return pd.concat(partes, ignore_index=True)
+
+
+def mostrar_fincas():
+    ag = datos[(datos["empresa"] == "AGROCACAY") & datos["tipo"].isin(tipos)]
+    ind, lf = _inductores_finca(VERSION_DATOS)
+    st.markdown("### 🏞️ Costo de AGROCACAY por finca · Cimarrón y Matalarga")
+    if ag.empty:
+        st.info("No hay datos de AGROCACAY con los filtros elegidos.")
+        return
+    if ind.empty or lf.empty:
+        st.warning("Faltan los inductores de la app de Campo. En el PC corra `python motor_costo_unitario.py` "
+                   "(al final calcula el reparto por finca y lo sube a la nube).")
+        return
+    st.caption("Lo que ya está cargado a un lote va directo a su finca. Lo demás se reparte con un **inductor** por grupo "
+               "(árboles, horas, siembra, capital…), año por año, con los datos de la app de Campo. "
+               "Ajuste las reglas y todo se recalcula. Incluye todas las naturalezas (operativo, financiero, inversión e "
+               "intercompañía); respeta el filtro de Tipo de arriba.")
+
+    # ---- Reglas (ajustables)
+    with st.container(key="cab_fincas", border=True):
+        st.markdown("**⚙️ Reglas de reparto** · elija el inductor de cada grupo")
+        opciones = list(INDUCTORES)
+        reglas = {}
+        cols = st.columns(3)
+        for i_, (g_, defecto, ayuda) in enumerate(GRUPOS_FINCA):
+            reglas[g_] = cols[i_ % 3].selectbox(g_, opciones, index=opciones.index(defecto), key=f"fin_regla|{g_}",
+                                                help=ayuda)
+        c1, c0, c2 = st.columns([1.25, 0.9, 2.6], vertical_alignment="center")
+        con_fin = c0.toggle("Incluir financiero", value=True, key="fin_con_fin",
+                            help="Intereses y gastos financieros (el grupo más grande). Apáguelo para ver solo la operación.")
+        usar_et = c1.toggle("Ubicación finca = directo", value=True, key="fin_etiqueta",
+                            help="Lo que la contabilidad cargó con ubicación CIMARRON o MATALARGA (sin lote) se toma como "
+                                 "de esa finca. Apáguelo si esa ubicación se usó por defecto y no es real.")
+
+    if not con_fin:
+        ag = ag[ag["ceco"].str.upper() != "FINANCIERO"]
+    rep = repartir_fincas(ag, ind, lf, reglas, usar_et)
+    anios_r = sorted(rep["anio"].unique())
+    a_sel = c2.segmented_control("Año", ["Todos"] + [str(a) for a in anios_r[::-1]], default=str(anios_r[-1]),
+                                 key="fin_anio") or str(anios_r[-1])
+    r_ = rep if a_sel == "Todos" else rep[rep["anio"] == int(a_sel)]
+    tot_f = r_.groupby("finca")["valor"].sum().reindex(FINCAS_AC).fillna(0)
+    total = tot_f.sum()
+    dir_ = r_[r_["forma"].str.startswith("Directo")]["valor"].sum()
+
+    # Rango: % Matalarga si todo lo repartible se reparte con un solo inductor
+    rango = []
+    for nom_i in ("Árboles (censo)", "Horas de campo", "Horas de máquina"):
+        rr = repartir_fincas(ag, ind, lf, {g_: nom_i for g_, _, _ in GRUPOS_FINCA}, usar_et)
+        rr = rr if a_sel == "Todos" else rr[rr["anio"] == int(a_sel)]
+        if rr["valor"].sum():
+            rango.append(rr[rr["finca"] == "MATALARGA"]["valor"].sum() / rr["valor"].sum())
+    arb = ind[ind["inductor"] == "arboles"].pivot_table(index="anio", columns="finca", values="valor", aggfunc="sum")
+    k = st.columns(4)
+    for j_, f_ in enumerate(FINCAS_AC):
+        extra = ""
+        if a_sel != "Todos" and int(a_sel) in arb.index and arb.loc[int(a_sel)].get(f_, 0):
+            extra = f" · ${pesos(tot_f[f_] / arb.loc[int(a_sel)][f_])} por árbol"
+        k[j_].metric(f"{NOM_FINCA[f_]} · {a_sel if a_sel != 'Todos' else 'todos los años'}", millones(tot_f[f_]),
+                     (f"{tot_f[f_] / total:.1%} del gasto".replace(".", ",") + extra) if total else None,
+                     delta_color="off", delta_arrow="off",
+                     help="Costo por árbol = gasto de la finca ÷ árboles del censo de ese año.")
+    k[2].metric("Matalarga · rango según inductor", f"{min(rango):.0%} – {max(rango):.0%}" if rango else "—",
+                "si todo se repartiera por árboles, horas o máquina", delta_color="off", delta_arrow="off")
+    k[3].metric("Identificado directo", f"{dir_ / total:.0%}" if total else "—",
+                f"{millones(dir_)} con lote o finca en contabilidad", delta_color="off", delta_arrow="off")
+
+    # ---- Gráfica por año
+    py = rep.pivot_table(index="anio", columns="finca", values="valor", aggfunc="sum").reindex(columns=FINCAS_AC).fillna(0)
+    fig = go.Figure()
+    for f_ in FINCAS_AC:
+        fig.add_bar(x=[str(a) for a in py.index], y=py[f_] / 1e6, name=NOM_FINCA[f_],
+                    marker=dict(color=COLOR_FINCA[f_], line=dict(width=1.5, color="#FFFFFF")),
+                    hovertemplate=NOM_FINCA[f_] + " %{x}: %{y:,.1f} M<extra></extra>")
+    for a_, fila in py.iterrows():
+        t_ = fila.sum()
+        if t_:
+            fig.add_annotation(x=str(a_), y=t_ / 1e6, yshift=12, showarrow=False, font=dict(size=11, color="#4B5563"),
+                               text=f"M {fila['MATALARGA'] / t_:.0%}")
+    fig.update_layout(barmode="stack", height=330, separators=",.", bargap=0.35, barcornerradius=5,
+                      plot_bgcolor="rgba(0,0,0,0)", margin=dict(l=6, r=6, t=40, b=6),
+                      title=dict(text="Gasto por finca y año (millones) · encima: % de Matalarga", font=dict(size=14)),
+                      legend=dict(orientation="h", y=1.12, x=0.55),
+                      yaxis=dict(gridcolor="rgba(128,128,128,0.15)", ticksuffix=" M"))
+    st.plotly_chart(fig, width="stretch", key="fin_graf", config={"displayModeBar": False})
+
+    # ---- Tabla por grupo
+    t = r_.assign(tipo_r=np.where(r_["forma"].str.startswith("Directo"), "Directo", "Repartido")).pivot_table(
+        index="grupo", columns=["finca", "tipo_r"], values="valor", aggfunc="sum").fillna(0)
+    filas = []
+    for g_, _, _ in GRUPOS_FINCA:
+        if g_ not in t.index:
+            continue
+        fila = {"Grupo": g_}
+        for f_ in FINCAS_AC:
+            for tp in ("Directo", "Repartido"):
+                fila[f"{NOM_FINCA[f_]} · {tp.lower()}"] = float(t.loc[g_].get((f_, tp), 0))
+            fila[f"{NOM_FINCA[f_]} · total"] = fila[f"{NOM_FINCA[f_]} · directo"] + fila[f"{NOM_FINCA[f_]} · repartido"]
+        tg = fila["Cimarrón · total"] + fila["Matalarga · total"]
+        fila["Total"] = tg
+        fila["% Matalarga"] = fila["Matalarga · total"] / tg if tg else None
+        fila["Inductor"] = reglas[g_]
+        filas.append(fila)
+    tb = pd.DataFrame(filas).sort_values("Total", ascending=False)
+    tot_row = {c_: tb[c_].sum() for c_ in tb.columns if c_ not in ("Grupo", "% Matalarga", "Inductor")}
+    tot_row.update({"Grupo": "TOTAL", "Inductor": "",
+                    "% Matalarga": tot_row["Matalarga · total"] / tot_row["Total"] if tot_row["Total"] else None})
+    tb = pd.concat([tb, pd.DataFrame([tot_row])], ignore_index=True)
+    orden_c = ["Grupo", "Total", "Cimarrón · total", "Matalarga · total", "% Matalarga", "Inductor",
+               "Cimarrón · directo", "Cimarrón · repartido", "Matalarga · directo", "Matalarga · repartido"]
+    tb = tb[orden_c]
+    num_c = [c_ for c_ in orden_c if c_ not in ("Grupo", "% Matalarga", "Inductor")]
+    st.dataframe(tb.style.format(pesos, subset=num_c).format(lambda v: "—" if v is None or pd.isna(v) else
+                                                              f"{v:.1%}".replace(".", ","), subset=["% Matalarga"])
+                 .apply(lambda r: ["font-weight:bold" if r["Grupo"] == "TOTAL" else "" for _ in r], axis=1),
+                 hide_index=True, width="stretch", height=35 * (len(tb) + 1) + 3)
+
+    # ---- Inductores usados (transparencia)
+    with st.expander("📐 Ver los inductores año por año (% de Matalarga)"):
+        nombres_i = {"arboles": "Árboles (censo)", "horas": "Horas de campo", "horas_maquina": "Horas de máquina",
+                     "siembra": "Árboles sembrados"}
+        pi = ind.pivot_table(index="anio", columns=["inductor", "finca"], values="valor", aggfunc="sum").fillna(0)
+        out = pd.DataFrame(index=pi.index)
+        for k_, n_ in nombres_i.items():
+            if k_ in pi.columns.get_level_values(0):
+                x = pi[k_].reindex(columns=FINCAS_AC).fillna(0)
+                out[n_] = (x["MATALARGA"] / x.sum(axis=1)).where(x.sum(axis=1) > 0)
+        out.index = out.index.astype(str)
+        st.dataframe(out.reset_index().rename(columns={"anio": "Año"}).style.format(
+            lambda v: "—" if pd.isna(v) else f"{v:.0%}", subset=list(out.columns)), hide_index=True, width="stretch")
+        st.caption(f"Fuente: {ind['fuente'].iloc[0] if 'fuente' in ind else 'app de Campo'}. Capital invertido = gasto "
+                   "acumulado de cada finca (sin financiero) hasta el año anterior.")
+
+    def excel_fincas():
+        salida = io.BytesIO()
+        with pd.ExcelWriter(salida) as w_:
+            tb.to_excel(w_, index=False, sheet_name="Resumen")
+            rep.sort_values(["anio", "grupo", "finca"]).to_excel(w_, index=False, sheet_name="Detalle")
+        return salida.getvalue()
+    st.download_button("⬇️ Descargar reparto en Excel", excel_fincas, file_name="Reparto_fincas_AGROCACAY.xlsx")
+
+
+with pest[5]:
+    mostrar_fincas()
+
 # ===============================================================
 # 8. PESTAÑA MOVIMIENTOS DEL MES
 # ===============================================================
-with pest[5]:
+with pest[6]:
     c1, c2 = st.columns([1, 2])
     meses_mov = c1.multiselect("Meses", periodos[::-1], default=(acum if todos else seleccion)[::-1], format_func=etiqueta,
                                placeholder="Elija meses")
@@ -3386,7 +3641,7 @@ with pest[5]:
 # ===============================================================
 # 9. PESTAÑA CARGAS (historial de aprobaciones)
 # ===============================================================
-with pest[6]:
+with pest[7]:
     if historial.empty:
         st.info("Aún no hay historial.")
     else:

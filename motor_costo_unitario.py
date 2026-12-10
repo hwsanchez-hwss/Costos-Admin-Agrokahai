@@ -249,6 +249,12 @@ def correr():
         motor_huella_campo.correr(ref)
     except Exception as e:                      # la huella es un extra: si falla, el costo unitario queda igual
         print(f"⚠️ Huella de campo no calculada: {e}")
+    # Inductores para repartir el gasto de AGROCACAY entre CIMARRON y MATALARGA (pestaña Fincas)
+    try:
+        import motor_reparto_fincas
+        motor_reparto_fincas.correr()
+    except Exception as e:
+        print(f"⚠️ Reparto por finca no calculado: {e}")
     print("\nListo. El dashboard ya muestra el costo unitario actualizado.")
 
 
