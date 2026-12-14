@@ -3065,29 +3065,61 @@ with pest[2]:
                             background:linear-gradient(90deg, #0F3D1F 0%, #1B5E20 35%, #43A047 70%, #A5D6A7 100%); }
                       :is(.st-key-cut_anios, .st-key-cut_mes, .st-key-cut_vista) [data-testid="stWidgetLabel"] p {
                             font-size:0.72rem; letter-spacing:0.06em; text-transform:uppercase; color:#6B7280; font-weight:600; }
+                      .st-key-tend_cu_card .lbl-pop { font-size:0.72rem; letter-spacing:0.06em; text-transform:uppercase;
+                            color:#6B7280; font-weight:600; }
                     </style>""", unsafe_allow_html=True)
                     if b_all.empty:
                         return
                     MESES_L = {1: "enero", 2: "febrero", 3: "marzo", 4: "abril", 5: "mayo", 6: "junio", 7: "julio",
                                8: "agosto", 9: "septiembre", 10: "octubre", 11: "noviembre", 12: "diciembre"}
-                    VISTAS_C = ["📊 Año a año", "🗓️ Mismo mes", "📈 Año vs año"]
+                    VISTAS_C = ["📊 Año a año", "📈 Año vs año"]
                     card = lugar.container(key="tend_cu_card")
                     card.markdown('<div style="font-size:0.74rem;letter-spacing:0.12em;text-transform:uppercase;color:#1B5E20;'
                                   'font-weight:700;margin-bottom:0.3rem">🧮 Tendencia del costo unitario</div>', unsafe_allow_html=True)
                     k_ = card.columns([0.8, 0.72, 3.0, 2.2], vertical_alignment="bottom")
                     n_a = k_[0].selectbox("Años", ["5 años", "8 años", "Todos"], index=0, key="cut_anios")
-                    m_g = k_[1].selectbox("Mes", list(NOMBRE_MES.values()), index=int(num_mes) - 1, key="cut_mes",
-                                          help="En 'Año a año' y 'Año vs año': hasta qué mes se suma. En 'Mismo mes': el mes que se compara.")
+                    # Meses con casillas: cualquier combinación (año completo, Ene–Oct, un semestre, un solo mes…)
+                    for m_ in range(1, 13):
+                        st.session_state.setdefault(f"cut_m|{m_}", m_ <= int(num_mes))
+
+                    def _marcar_meses(lista):
+                        for m_ in range(1, 13):
+                            st.session_state[f"cut_m|{m_}"] = m_ in lista
+                    sel_m = [m_ for m_ in range(1, 13) if st.session_state.get(f"cut_m|{m_}")]
+                    nm = lambda m_: NOMBRE_MES[m_]
+                    if len(sel_m) == 12:
+                        res_m = "Año completo"
+                    elif sel_m and sel_m == list(range(sel_m[0], sel_m[-1] + 1)) and len(sel_m) > 2:
+                        res_m = f"{nm(sel_m[0])}–{nm(sel_m[-1])}"
+                    elif sel_m and len(sel_m) <= 3:
+                        res_m = ", ".join(nm(m_) for m_ in sel_m)
+                    else:
+                        res_m = f"{len(sel_m)} meses" if sel_m else "Elija meses"
+                    k_[1].markdown('<div class="lbl-pop">Meses</div>', unsafe_allow_html=True)
+                    with k_[1].popover(res_m, width="stretch"):
+                        b1, b2, b3 = st.columns(3)
+                        b1.button("Todos", key="cut_m_todo", on_click=_marcar_meses, args=(list(range(1, 13)),),
+                                  width="stretch")
+                        b2.button(f"Ene–{nm(int(num_mes))}", key="cut_m_hasta", on_click=_marcar_meses,
+                                  args=(list(range(1, int(num_mes) + 1)),), width="stretch")
+                        b3.button("✖ Limpiar", key="cut_m_nada", on_click=_marcar_meses, args=([],), width="stretch")
+                        cm = st.columns(3)
+                        for m_ in range(1, 13):
+                            cm[(m_ - 1) // 4].checkbox(nm(m_), key=f"cut_m|{m_}")
+                        st.caption("Marque un solo mes para comparar ese mes en cada año.")
                     vista_c = k_[2].segmented_control("Ver", VISTAS_C, default=VISTAS_C[0], key="cut_vista") or VISTAS_C[0]
-                    m_n = [k for k, v in NOMBRE_MES.items() if v == m_g][0]
+                    if not sel_m:
+                        card.info("Elija al menos un mes.")
+                        return
+                    m_g = res_m
                     anios_t = sorted(int(a) for a in b_all["anio"].dropna().unique())
                     anios_t = anios_t if n_a == "Todos" else anios_t[-int(n_a.split()[0]):]
                     rg, _ = regla_principal(b_all)
                     uni = {"PXN_KG": "kg", "SITIOS_SIEMBRA": "sitio sembrado"}.get(rg, "árbol")
                     mm = pd.to_numeric(b_all["mes_num"], errors="coerce")
 
-                    def cu_de(a, hasta=None, solo=None):
-                        sub = b_all[(b_all["anio"] == a) & ((mm <= hasta) if hasta else (mm == solo))]
+                    def cu_de(a, meses):
+                        sub = b_all[(b_all["anio"] == a) & mm.isin(meses)]
                         return costo_directo(sub) if len(sub) else np.nan
 
                     def kp(k, v, clase=""):
@@ -3104,21 +3136,19 @@ with pest[2]:
                                margin=dict(l=6, r=6, t=24, b=6), barcornerradius=5, showlegend=False,
                                yaxis=dict(gridcolor="rgba(128,128,128,0.15)", zeroline=False, tickprefix="$"),
                                hoverlabel=dict(bgcolor="#FFFFFF", font_size=12))
-                    if vista_c in VISTAS_C[:2]:
-                        if vista_c == VISTAS_C[0]:
-                            vals = pd.Series({a: cu_de(a, hasta=m_n) for a in anios_t}).dropna()
+                    if vista_c == VISTAS_C[0]:
+                        if True:
+                            vals = pd.Series({a: cu_de(a, sel_m) for a in anios_t}).dropna()
                             xs = [str(a) for a in vals.index]
-                            tit = f"Ene–{m_g} de cada año"
-                            sub_t = f"$ por {uni} con los mismos meses en todos los años: comparación pareja"
+                            un_mes = len(sel_m) == 1
+                            tit = (f"{MESES_L[sel_m[0]].capitalize()} de cada año" if un_mes
+                                   else f"{res_m} de cada año" if res_m != "Año completo" else "Año completo de cada año")
+                            sub_t = (f"$ por {uni} gastado solo en {MESES_L[sel_m[0]]}" if un_mes else
+                                     f"$ por {uni} con los mismos meses en todos los años: comparación pareja")
                             ult_act = int(mm[b_all["anio"] == max(anios_t)].max())
-                            lab = lambda a: f"Ene–{m_g} {a}" + (f" (hasta {NOMBRE_MES[ult_act]})"
-                                                                 if a == max(anios_t) and ult_act < m_n else "")
-                        else:
-                            vals = pd.Series({a: cu_de(a, solo=m_n) for a in anios_t}).dropna()
-                            xs = [f"{m_g}-{a}" for a in vals.index]
-                            tit = f"{MESES_L[m_n].capitalize()} de cada año"
-                            sub_t = f"$ por {uni} gastado solo en {MESES_L[m_n]}"
-                            lab = lambda a: f"{m_g}-{a}"
+                            falta = [m_ for m_ in sel_m if m_ > ult_act]
+                            lab = lambda a: (f"{res_m} {a}" + (f" (hasta {NOMBRE_MES[ult_act]})"
+                                                               if a == max(anios_t) and falta else ""))
                         if not len(vals):
                             card.info("Sin costo unitario para ese periodo.")
                             return
@@ -3154,31 +3184,30 @@ with pest[2]:
                         series = {}
                         for j, a in enumerate(anios_t):
                             ult = int(mm[b_all["anio"] == a].max()) if (b_all["anio"] == a).any() else 12
-                            ys = [cu_de(a, hasta=m_) if m_ <= ult else np.nan for m_ in range(1, 13)]
+                            ys = [cu_de(a, [x for x in sel_m if x <= m_]) if m_ <= ult else np.nan for m_ in sel_m]
                             series[a] = ys
                             act = a == anios_t[-1]
-                            fig.add_scatter(x=list(NOMBRE_MES.values()), y=ys, name=str(a), mode="lines+markers" if act else "lines",
+                            fig.add_scatter(x=[nm(m_) for m_ in sel_m], y=ys, name=str(a), mode="lines+markers" if act else "lines",
                                             line=dict(width=4 if act else 2, shape="spline", smoothing=0.6,
                                                       color=VERDE if act else grises[max(0, len(grises) - len(anios_t) + j)]),
                                             marker=dict(size=8, line=dict(width=2, color="#FFFFFF")),
                                             fill="tozeroy" if act else None, fillcolor="rgba(27,94,32,0.08)" if act else None,
                                             hovertemplate=f"{a}" + " · hasta %{x}: $%{y:,.0f}<extra></extra>")
-                        fig.add_vrect(x0=m_n - 1.5, x1=m_n - 0.5, fillcolor="rgba(27,94,32,0.07)", line_width=0, layer="below")
                         est.update(showlegend=True, legend=dict(orientation="h", y=1.12, x=0, font=dict(size=11)))
                         fig.update_layout(hovermode="x unified", **est)
                         tit = "Año vs año · costo acumulado"
-                        sub_t = f"$ por {uni} acumulado mes a mes · verde = {anios_t[-1]} · gris = años anteriores"
+                        sub_t = (f"$ por {uni} acumulado en {res_m.lower() if res_m == 'Año completo' else res_m} · "
+                                 f"verde = {anios_t[-1]} · gris = años anteriores")
                         a_ = anios_t[-1]
-                        v_act = series[a_][m_n - 1] if m_n - 1 < len(series[a_]) else np.nan
-                        if pd.isna(v_act):
-                            v_act = next((v for v in reversed(series[a_]) if not pd.isna(v)), np.nan)
-                        kpis = [kp(f"{a_} acumulado a {m_g}", f"{din(v_act)} por {uni}", "hero")]
-                        if len(anios_t) > 1:
-                            v_ant = series[anios_t[-2]][m_n - 1]
-                            kpis.append(kpv(f"vs {anios_t[-2]} al mismo mes", variacion(v_act, v_ant)))
-                            v_full = series[anios_t[-2]][11]
-                            if not pd.isna(v_full):
-                                kpis.append(kp(f"{anios_t[-2]} cerró el año en", f"{din(v_full)} por {uni}"))
+                        i_ult = max([i for i, v in enumerate(series[a_]) if not pd.isna(v)], default=None)
+                        if i_ult is not None:
+                            v_act = series[a_][i_ult]
+                            kpis = [kp(f"{a_} acumulado a {nm(sel_m[i_ult])}", f"{din(v_act)} por {uni}", "hero")]
+                            if len(anios_t) > 1:
+                                kpis.append(kpv(f"vs {anios_t[-2]} al mismo mes", variacion(v_act, series[anios_t[-2]][i_ult])))
+                                v_full = series[anios_t[-2]][-1]
+                                if not pd.isna(v_full) and i_ult < len(sel_m) - 1:
+                                    kpis.append(kp(f"{anios_t[-2]} con todos los meses elegidos", f"{din(v_full)} por {uni}"))
                     card.markdown(f'<div class="tend-tit"><span class="t1">{tit}</span><span class="t2">{sub_t}</span></div>'
                                   f'<div class="tend-kpis">{"".join(kpis)}</div>', unsafe_allow_html=True)
                     card.plotly_chart(fig, width="stretch", key="cut_graf", config={"displayModeBar": False})
