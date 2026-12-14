@@ -2741,6 +2741,8 @@ with pest[2]:
                                        "de cada mes y lote, pesado por el gasto). No es el costo real por unidad: "
                                        "úsela solo para cuadrar con ese informe.")
 
+            base_tend = base.copy()          # para la tarjeta de tendencias (todos los años, con los filtros)
+            slot_tend = st.container()
             if eje == "Mes":
                 per_cu = sorted(base["periodo"].unique())
                 if len(per_cu) >= 2:
@@ -3052,6 +3054,137 @@ with pest[2]:
                   .tcu .vs.medio { background:#F2F4F7; color:#475467; } .tcu .vs.gen { background:#F2F4F7; color:#98A2B3; font-weight:500; }
                   .tcu tr.dir .dvl { font-size:0.64rem; font-weight:400; color:#5B6B5E; }
                 </style>""", unsafe_allow_html=True)
+
+                # ---- Tarjeta "Tendencias del costo unitario" (como la de Resumen): cabe en un pantallazo
+                def tarjeta_tendencia_cu(b_all, lugar):
+                    st.markdown("""<style>
+                      .st-key-tend_cu_card { position:relative; overflow:hidden; background:#FFFFFF; border:1px solid #E3E8E2;
+                            border-radius:18px; padding:0.95rem 1.2rem 0.3rem 1.2rem; margin:0.4rem 0 0.8rem 0; gap:0.35rem;
+                            box-shadow:0 1px 2px rgba(16,24,40,0.04), 0 14px 32px -18px rgba(16,24,40,0.22); }
+                      .st-key-tend_cu_card::before { content:""; position:absolute; left:0; right:0; top:0; height:4px;
+                            background:linear-gradient(90deg, #0F3D1F 0%, #1B5E20 35%, #43A047 70%, #A5D6A7 100%); }
+                      :is(.st-key-cut_anios, .st-key-cut_mes, .st-key-cut_vista) [data-testid="stWidgetLabel"] p {
+                            font-size:0.72rem; letter-spacing:0.06em; text-transform:uppercase; color:#6B7280; font-weight:600; }
+                    </style>""", unsafe_allow_html=True)
+                    if b_all.empty:
+                        return
+                    MESES_L = {1: "enero", 2: "febrero", 3: "marzo", 4: "abril", 5: "mayo", 6: "junio", 7: "julio",
+                               8: "agosto", 9: "septiembre", 10: "octubre", 11: "noviembre", 12: "diciembre"}
+                    VISTAS_C = ["📊 Año a año", "🗓️ Mismo mes", "📈 Año vs año"]
+                    card = lugar.container(key="tend_cu_card")
+                    card.markdown('<div style="font-size:0.74rem;letter-spacing:0.12em;text-transform:uppercase;color:#1B5E20;'
+                                  'font-weight:700;margin-bottom:0.3rem">🧮 Tendencia del costo unitario</div>', unsafe_allow_html=True)
+                    k_ = card.columns([0.8, 0.72, 3.0, 2.2], vertical_alignment="bottom")
+                    n_a = k_[0].selectbox("Años", ["5 años", "8 años", "Todos"], index=0, key="cut_anios")
+                    m_g = k_[1].selectbox("Mes", list(NOMBRE_MES.values()), index=int(num_mes) - 1, key="cut_mes",
+                                          help="En 'Año a año' y 'Año vs año': hasta qué mes se suma. En 'Mismo mes': el mes que se compara.")
+                    vista_c = k_[2].segmented_control("Ver", VISTAS_C, default=VISTAS_C[0], key="cut_vista") or VISTAS_C[0]
+                    m_n = [k for k, v in NOMBRE_MES.items() if v == m_g][0]
+                    anios_t = sorted(int(a) for a in b_all["anio"].dropna().unique())
+                    anios_t = anios_t if n_a == "Todos" else anios_t[-int(n_a.split()[0]):]
+                    rg, _ = regla_principal(b_all)
+                    uni = {"PXN_KG": "kg", "SITIOS_SIEMBRA": "sitio sembrado"}.get(rg, "árbol")
+                    mm = pd.to_numeric(b_all["mes_num"], errors="coerce")
+
+                    def cu_de(a, hasta=None, solo=None):
+                        sub = b_all[(b_all["anio"] == a) & ((mm <= hasta) if hasta else (mm == solo))]
+                        return costo_directo(sub) if len(sub) else np.nan
+
+                    def kp(k, v, clase=""):
+                        return f'<div class="tend-kpi {clase}"><div class="k">{k}</div><div class="v">{v}</div></div>'
+
+                    def kpv(k, v):
+                        if v is None or pd.isna(v) or np.isinf(v):
+                            return kp(k, "—")
+                        return kp(k, f"{'▲' if v > 0 else '▼'} {porcentaje(v)}", "sube" if v > 0 else "baja")
+                    din = lambda v: "—" if v is None or pd.isna(v) else f"${pesos(v)}"
+                    fig = go.Figure()
+                    kpis, tit, sub_t = [], "", ""
+                    est = dict(separators=",.", plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)", height=330,
+                               margin=dict(l=6, r=6, t=24, b=6), barcornerradius=5, showlegend=False,
+                               yaxis=dict(gridcolor="rgba(128,128,128,0.15)", zeroline=False, tickprefix="$"),
+                               hoverlabel=dict(bgcolor="#FFFFFF", font_size=12))
+                    if vista_c in VISTAS_C[:2]:
+                        if vista_c == VISTAS_C[0]:
+                            vals = pd.Series({a: cu_de(a, hasta=m_n) for a in anios_t}).dropna()
+                            xs = [str(a) for a in vals.index]
+                            tit = f"Ene–{m_g} de cada año"
+                            sub_t = f"$ por {uni} con los mismos meses en todos los años: comparación pareja"
+                            ult_act = int(mm[b_all["anio"] == max(anios_t)].max())
+                            lab = lambda a: f"Ene–{m_g} {a}" + (f" (hasta {NOMBRE_MES[ult_act]})"
+                                                                 if a == max(anios_t) and ult_act < m_n else "")
+                        else:
+                            vals = pd.Series({a: cu_de(a, solo=m_n) for a in anios_t}).dropna()
+                            xs = [f"{m_g}-{a}" for a in vals.index]
+                            tit = f"{MESES_L[m_n].capitalize()} de cada año"
+                            sub_t = f"$ por {uni} gastado solo en {MESES_L[m_n]}"
+                            lab = lambda a: f"{m_g}-{a}"
+                        if not len(vals):
+                            card.info("Sin costo unitario para ese periodo.")
+                            return
+                        colores = ["rgba(27,94,32,0.45)"] * (len(vals) - 1) + ["#1B5E20"]
+                        fig.add_bar(x=list(range(len(vals))), y=vals.values, marker=dict(color=colores),
+                                    customdata=xs, hovertemplate="%{customdata}: $%{y:,.0f}<extra></extra>")
+                        prev = None
+                        for i_, v_ in enumerate(vals.values):
+                            var_ = variacion(v_, prev) if prev else None
+                            c_ = "#6B7280" if var_ is None else ("#B42318" if var_ > 0 else "#067647")
+                            fig.add_annotation(x=i_, y=v_, yshift=20, showarrow=False, bgcolor="rgba(255,255,255,0.9)",
+                                               font=dict(size=12 if i_ == len(vals) - 1 else 11),
+                                               text=f"<b>{din(v_)}</b>" + (f"<br><span style='color:{c_}'>{'▲' if var_ > 0 else '▼'} "
+                                                                          f"{porcentaje(var_)}</span>" if var_ is not None else ""))
+                            prev = v_
+                        fig.update_xaxes(tickmode="array", tickvals=list(range(len(vals))), ticktext=xs,
+                                         range=[-0.5, len(vals) - 0.5])
+                        if len(vals) > 1:
+                            prom = vals.iloc[:-1].mean()
+                            fig.add_shape(type="line", xref="paper", x0=0, x1=1, y0=prom, y1=prom, layer="below",
+                                          line=dict(color="#9CA3AF", dash="dot", width=1.5))
+                            sub_t += f" · ┈ promedio años anteriores {din(prom)}"
+                            rk = int((vals > vals.iloc[-1]).sum()) + 1
+                            puesto = "🔺 el más alto" if rk == 1 else "🔻 el más bajo" if rk == len(vals) else f"#{rk} de {len(vals)}"
+                            kpis = [kp(lab(vals.index[-1]), f"{din(vals.iloc[-1])} por {uni}", "hero"),
+                                    kpv(f"vs {lab(vals.index[-2])}", variacion(vals.iloc[-1], vals.iloc[-2])),
+                                    kpv("vs promedio años anteriores", variacion(vals.iloc[-1], prom)),
+                                    kp(f"Puesto entre {len(vals)} años", puesto,
+                                       "sube" if rk == 1 else "baja" if rk == len(vals) else "oro")]
+                        fig.update_layout(bargap=0.38, **est)
+                    else:
+                        grises = ["#D5DCE5", "#BCC6D3", "#A1AEBF", "#8695AB", "#6C7D96", "#546781", "#3D516C"]
+                        series = {}
+                        for j, a in enumerate(anios_t):
+                            ult = int(mm[b_all["anio"] == a].max()) if (b_all["anio"] == a).any() else 12
+                            ys = [cu_de(a, hasta=m_) if m_ <= ult else np.nan for m_ in range(1, 13)]
+                            series[a] = ys
+                            act = a == anios_t[-1]
+                            fig.add_scatter(x=list(NOMBRE_MES.values()), y=ys, name=str(a), mode="lines+markers" if act else "lines",
+                                            line=dict(width=4 if act else 2, shape="spline", smoothing=0.6,
+                                                      color=VERDE if act else grises[max(0, len(grises) - len(anios_t) + j)]),
+                                            marker=dict(size=8, line=dict(width=2, color="#FFFFFF")),
+                                            fill="tozeroy" if act else None, fillcolor="rgba(27,94,32,0.08)" if act else None,
+                                            hovertemplate=f"{a}" + " · hasta %{x}: $%{y:,.0f}<extra></extra>")
+                        fig.add_vrect(x0=m_n - 1.5, x1=m_n - 0.5, fillcolor="rgba(27,94,32,0.07)", line_width=0, layer="below")
+                        est.update(showlegend=True, legend=dict(orientation="h", y=1.12, x=0, font=dict(size=11)))
+                        fig.update_layout(hovermode="x unified", **est)
+                        tit = "Año vs año · costo acumulado"
+                        sub_t = f"$ por {uni} acumulado mes a mes · verde = {anios_t[-1]} · gris = años anteriores"
+                        a_ = anios_t[-1]
+                        v_act = series[a_][m_n - 1] if m_n - 1 < len(series[a_]) else np.nan
+                        if pd.isna(v_act):
+                            v_act = next((v for v in reversed(series[a_]) if not pd.isna(v)), np.nan)
+                        kpis = [kp(f"{a_} acumulado a {m_g}", f"{din(v_act)} por {uni}", "hero")]
+                        if len(anios_t) > 1:
+                            v_ant = series[anios_t[-2]][m_n - 1]
+                            kpis.append(kpv(f"vs {anios_t[-2]} al mismo mes", variacion(v_act, v_ant)))
+                            v_full = series[anios_t[-2]][11]
+                            if not pd.isna(v_full):
+                                kpis.append(kp(f"{anios_t[-2]} cerró el año en", f"{din(v_full)} por {uni}"))
+                    card.markdown(f'<div class="tend-tit"><span class="t1">{tit}</span><span class="t2">{sub_t}</span></div>'
+                                  f'<div class="tend-kpis">{"".join(kpis)}</div>', unsafe_allow_html=True)
+                    card.plotly_chart(fig, width="stretch", key="cut_graf", config={"displayModeBar": False})
+
+                if not ver_pond:
+                    tarjeta_tendencia_cu(base_tend, slot_tend)
 
                 def agrupar_resto(b, por_c, n=15):
                     """Para leer en una junta: los n de mayor gasto y el resto junto en 'Otras (k)'."""
