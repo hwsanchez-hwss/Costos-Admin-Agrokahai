@@ -2696,8 +2696,9 @@ with pest[2]:
             # al último elegido; con todo elegido, una fila por lote. "Ver por lote" abre cualquier nivel por lote.
             NIVELES = [("CECO", "ceco"), ("Rubro", "rubro"), ("Detalle", "detalle"), ("Descripción", "descripcion")]
             TODOS = "Todos"
-            cols_n = cab_cu.columns(COLS_CAB, vertical_alignment="top")
-            eje = control_columnas(cols_n[0], "cu_col")
+            # Años y meses se eligen en la tarjeta de tendencia (abajo); aquí solo el recorrido CECO → Descripción
+            cols_n = [None] + list(cab_cu.columns(4, vertical_alignment="top"))
+            eje = "Año"
             base = cu
             elegidos_n, clave = [], "cu"
             multi_cu = None
@@ -2743,27 +2744,15 @@ with pest[2]:
 
             base_tend = base.copy()          # para la tarjeta de tendencias (todos los años, con los filtros)
             slot_tend = st.container()
-            if eje == "Mes":
-                per_cu = sorted(base["periodo"].unique())
-                if len(per_cu) >= 2:
-                    # Rango por defecto: el año elegido (o los 12 meses hasta el mes elegido), ajustado
-                    # a los meses que sí tienen gasto con estos filtros
-                    ini_d, fin_d = (acum[0], mes) if todos else (seleccion[0], mes) if anual else (mover(mes, -11), mes)
-                    ini_v = next((p for p in per_cu if p >= ini_d), per_cu[0])
-                    fin_v = next((p for p in reversed(per_cu) if p <= fin_d), per_cu[-1])
-                    if ini_v > fin_v:
-                        ini_v, fin_v = per_cu[0], per_cu[-1]
-                    d1, d2 = cols_n[-1].select_slider("Meses", options=per_cu, format_func=etiqueta,
-                                                      value=(ini_v, fin_v), key=f"cu_meses_{per_cu[0]}_{per_cu[-1]}")
-                    base = base[(base["periodo"] >= d1) & (base["periodo"] <= d2)]
-                base = base.assign(_x=base["periodo"])
-            else:
-                anios_cu = sorted(base["anio"].unique())
-                if len(anios_cu) >= 2:
-                    ca1, ca2 = cols_n[-1].select_slider("Años", options=anios_cu, format_func=etq_anio, key=f"cu_anios_{anios_cu[0]}_{anios_cu[-1]}",
-                                                        value=(anios_cu[max(0, len(anios_cu) - 6)], anios_cu[-1]))
-                    base = base[(base["anio"] >= ca1) & (base["anio"] <= ca2)]
-                base = base.assign(_x=base["anio"])
+            # La tabla sigue a la tarjeta de tendencia: los mismos años y los mismos meses (comparación pareja)
+            for m_ in range(1, 13):
+                st.session_state.setdefault(f"cut_m|{m_}", m_ <= int(num_mes))
+            meses_t = [m_ for m_ in range(1, 13) if st.session_state.get(f"cut_m|{m_}")] or list(range(1, 13))
+            n_a_t = st.session_state.get("cut_anios", "5 años")
+            anios_cu = sorted(int(a) for a in base["anio"].dropna().unique())
+            anios_cu = anios_cu if n_a_t == "Todos" else anios_cu[-int(n_a_t.split()[0]):]
+            base = base[base["anio"].isin(anios_cu) & pd.to_numeric(base["mes_num"], errors="coerce").isin(meses_t)]
+            base = base.assign(_x=base["anio"])
 
             if base.empty:
                 st.info("No hay datos con estos filtros.")
@@ -3211,9 +3200,9 @@ with pest[2]:
                     card.markdown(f'<div class="tend-tit"><span class="t1">{tit}</span><span class="t2">{sub_t}</span></div>'
                                   f'<div class="tend-kpis">{"".join(kpis)}</div>', unsafe_allow_html=True)
                     card.plotly_chart(fig, width="stretch", key="cut_graf", config={"displayModeBar": False})
+                    card.caption(f"La tabla de abajo usa estos mismos años y meses ({res_m}).")
 
-                if not ver_pond:
-                    tarjeta_tendencia_cu(base_tend, slot_tend)
+                tarjeta_tendencia_cu(base_tend, slot_tend)
 
                 def agrupar_resto(b, por_c, n=15):
                     """Para leer en una junta: los n de mayor gasto y el resto junto en 'Otras (k)'."""
