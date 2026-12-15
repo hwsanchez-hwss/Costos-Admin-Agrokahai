@@ -3727,32 +3727,60 @@ def mostrar_fincas():
 
     # ---- Fila 3: espejo por grupo (izq) + año por año (der)
     g1, g2 = card.columns([1.15, 1], gap="medium")
+    # Estado de costos por finca: cifra exacta, $ por árbol y de dónde sale (directo vs repartido)
     sg = r_.groupby(["grupo", "finca"])["valor"].sum().unstack().reindex(columns=FINCAS_AC).fillna(0)
+    sdir = r_[r_["forma"].str.startswith("Directo")].groupby("grupo")["valor"].sum()
     sg = sg[sg.sum(axis=1) > 0]
     sg = sg.loc[sg.sum(axis=1).sort_values(ascending=False).index]
-    if len(sg) > 6:
-        sg = pd.concat([sg.iloc[:5], pd.DataFrame([sg.iloc[5:].sum()], index=[f"Otros ({len(sg) - 5})"])])
-    nombres_c = {"Cultivo y cosecha sin lote": "Cultivo sin lote", "Activos · maquinaria y vehículos": "Maquinaria",
+    nombres_c = {"Cultivo y cosecha sin lote": "Cultivo y cosecha", "Activos · maquinaria y vehículos": "Maquinaria y vehículos",
                  "Activos · compra de finca": "Compra de finca", "Activos · otros": "Otros activos",
-                 "Árboles para sembrar": "Árboles sembrados", "Siembra (labores)": "Siembra"}
-    ylab = [nombres_c.get(g_, g_) for g_ in sg.index][::-1]
-    vc, vm = (sg["CIMARRON"] / 1e6).tolist()[::-1], (sg["MATALARGA"] / 1e6).tolist()[::-1]
-    mx = max(vc + vm + [1])
-    fe = go.Figure()
-    fe.add_bar(y=ylab, x=[-v for v in vc], orientation="h", name="Cimarrón", marker_color=COLOR_FINCA["CIMARRON"],
-               text=[millones(v * 1e6) if v > 0.05 else "" for v in vc], textposition="outside",
-               customdata=vc, hovertemplate="Cimarrón · %{y}: %{customdata:,.1f} M<extra></extra>")
-    fe.add_bar(y=ylab, x=vm, orientation="h", name="Matalarga", marker_color=COLOR_FINCA["MATALARGA"],
-               text=[millones(v * 1e6) if v > 0.05 else "" for v in vm], textposition="outside",
-               hovertemplate="Matalarga · %{y}: %{x:,.1f} M<extra></extra>")
-    fe.update_layout(barmode="relative", height=300, bargap=0.3, barcornerradius=4, showlegend=False, separators=",.",
-                     plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)", margin=dict(l=6, r=6, t=6, b=6),
-                     xaxis=dict(range=[-mx * 1.45, mx * 1.45], showticklabels=False, zeroline=True,
-                                zerolinecolor="#D1D5DB", showgrid=False),
-                     yaxis=dict(automargin=True, tickfont=dict(size=12, color="#374151")), font=dict(size=11))
-    g1.markdown('<div class="fin-sub">¿En qué se va el gasto de cada finca? '
-                '<span style="font-weight:400;color:#6B7280">← Cimarrón · Matalarga →</span></div>', unsafe_allow_html=True)
-    g1.plotly_chart(fe, width="stretch", key="fin_espejo", config={"displayModeBar": False})
+                 "Árboles para sembrar": "Árboles para sembrar", "Siembra (labores)": "Siembra (labores)"}
+    arb_a = arb.loc[int(a_sel)] if a_sel != "Todos" and int(a_sel) in arb.index else None
+    mx = float(sg.values.max()) if len(sg) else 1.0
+
+    def celda(v, f_, negrita=False, escala=None):
+        ancho = max(2.0, v / (escala or mx) * 100) if v > 0 else 0
+        por_arb = (f' <span class="pa">· ${pesos(v / arb_a[f_])}/árbol</span>'
+                   if arb_a is not None and arb_a.get(f_, 0) and v > 0 else "")
+        return (f'<td><div class="vv{" b" if negrita else ""}">{millones(v) if v else "—"}{por_arb}</div>'
+                f'<div class="bar"><span style="width:{ancho:.1f}%;background:{COLOR_FINCA[f_]}"></span></div></td>')
+
+    filas_h = []
+    for g_ in sg.index:
+        tg = sg.loc[g_].sum()
+        pdir = float(sdir.get(g_, 0)) / tg if tg else 0
+        base_txt = (f"<b>{pdir:.0%}</b> cargado en contabilidad · resto por {reglas[g_].lower()}" if pdir >= 0.005
+                    else f"por {reglas[g_].lower()}")
+        if pdir > 0.995:
+            base_txt = "<b>100%</b> cargado en contabilidad"
+        filas_h.append(f'<tr><td class="g">{nombres_c.get(g_, g_)}</td>{celda(sg.loc[g_, "CIMARRON"], "CIMARRON")}'
+                       f'{celda(sg.loc[g_, "MATALARGA"], "MATALARGA")}<td class="m">{base_txt}</td></tr>')
+    filas_h.append(f'<tr class="tot"><td class="g">Total</td>{celda(tot_f["CIMARRON"], "CIMARRON", True, tot_f.max())}'
+                   f'{celda(tot_f["MATALARGA"], "MATALARGA", True, tot_f.max())}<td class="m"><b>{dir_ / total:.0%}</b> cargado en '
+                   f'contabilidad · {1 - dir_ / total:.0%} repartido</td></tr>')
+    g1.markdown("""<style>
+      .fin-est { width:100%; border-collapse:collapse; font-size:0.84rem; border:none !important; }
+      .fin-est th, .fin-est td { border-left:none !important; border-right:none !important; border-top:none !important;
+            background:transparent !important; }
+      .fin-est th { text-align:left; font-size:0.72rem; letter-spacing:0.06em; text-transform:uppercase; color:#6B7280;
+            font-weight:700; padding:0 0.5rem 0.35rem 0; border-bottom:1px solid #E5E7EB; }
+      .fin-est th .dot { display:inline-block; width:9px; height:9px; border-radius:3px; margin-right:5px; }
+      .fin-est td { padding:0.3rem 0.5rem 0.3rem 0; border-bottom:1px solid #F1F3F1 !important; vertical-align:top; }
+      .fin-est td.g { font-weight:600; color:#1F2937; width:26%; }
+      .fin-est td.m { color:#6B7280; font-size:0.74rem; width:27%; line-height:1.2; }
+      .fin-est .vv { font-weight:600; color:#111827; } .fin-est .vv.b { font-weight:800; }
+      .fin-est .bar { height:5px; background:#F1F3F1; border-radius:3px; margin:3px 0 0 0; width:94%; overflow:hidden; }
+      .fin-est .bar span { display:block; height:6px; border-radius:3px; }
+      .fin-est .pa { font-size:0.72rem; color:#6B7280; font-weight:400; }
+      .fin-est tr.tot td { border-top:2px solid #D1D5DB !important; border-bottom:none !important; }
+    </style>""", unsafe_allow_html=True)
+    g1.markdown(f'<div class="fin-sub" style="margin-bottom:0.35rem">Estado de costos por finca '
+                f'<span style="font-weight:400;color:#6B7280">· {"" if a_sel == "Todos" else a_sel}'
+                f'{"todos los años" if a_sel == "Todos" else ""}</span></div>'
+                f'<table class="fin-est"><tr><th>Concepto</th>'
+                f'<th><span class="dot" style="background:{COLOR_FINCA["CIMARRON"]}"></span>Cimarrón</th>'
+                f'<th><span class="dot" style="background:{COLOR_FINCA["MATALARGA"]}"></span>Matalarga</th>'
+                f'<th>¿De dónde sale?</th></tr>{"".join(filas_h)}</table>', unsafe_allow_html=True)
 
     py = rep.pivot_table(index="anio", columns="finca", values="valor", aggfunc="sum").reindex(columns=FINCAS_AC).fillna(0)
     fy = go.Figure()
