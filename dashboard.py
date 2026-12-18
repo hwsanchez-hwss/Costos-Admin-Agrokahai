@@ -2689,8 +2689,24 @@ with pest[2]:
 
             # ---- Tabla ponderada (igual a la de la app de campo / Power BI)
             cab_cu = st.container(key="cab_cu")
+            # Cabecera pegajosa: al bajar a la tabla, los segmentadores siguen arriba a la vista
+            st.markdown("""<style>
+              [data-testid="stLayoutWrapper"]:has(> .st-key-cab_cu) { position:sticky; top:3.4rem; z-index:60; }
+              .st-key-cab_cu { background:#FFFFFF;
+                    backdrop-filter:blur(6px); -webkit-backdrop-filter:blur(6px);
+                    border-bottom:1px solid #E3E8E2; box-shadow:0 10px 18px -16px rgba(16,24,40,0.35);
+                    padding:0.35rem 0 0.45rem 0; margin-bottom:0.3rem; gap:0.45rem; }
+              .st-key-cu_vista_modo [data-testid="stButtonGroup"] { justify-content:flex-end; }
+            </style>""", unsafe_allow_html=True)
+            t_izq, t_der = cab_cu.columns([5, 1.7], vertical_alignment="center")
             titulo_pagina("Costo unitario", "gasto ÷ unidades (árboles, kg o sitios sembrados) · debajo de cada valor, "
-                                            "con qué se dividió" + calc_txt, cab_cu)
+                                            "con qué se dividió" + calc_txt, t_izq)
+            MODOS_CU = ["📋 Tabla", "📈 Con gráfica"]
+            modo_cu = t_der.segmented_control("Vista", MODOS_CU, default=MODOS_CU[0], key="cu_vista_modo",
+                                              label_visibility="collapsed",
+                                              help="📋 Tabla: la tabla queda justo debajo de los filtros, con el resumen "
+                                                   "de la tendencia en una línea. 📈 Con gráfica: agrega la gráfica de "
+                                                   "tendencia arriba de la tabla.") or MODOS_CU[0]
             # Recorrido como en una junta: la empresa ya está en el encabezado; aquí se baja
             # CECO → Rubro → Detalle → Descripción (igual que KAHAI). La tabla muestra siempre el SIGUIENTE nivel
             # al último elegido; con todo elegido, una fila por lote. "Ver por lote" abre cualquier nivel por lote.
@@ -3045,7 +3061,7 @@ with pest[2]:
                 </style>""", unsafe_allow_html=True)
 
                 # ---- Tarjeta "Tendencias del costo unitario" (como la de Resumen): cabe en un pantallazo
-                def tarjeta_tendencia_cu(b_all, lugar):
+                def tarjeta_tendencia_cu(b_all, lugar, con_grafica=True):
                     st.markdown("""<style>
                       .st-key-tend_cu_card { position:relative; overflow:hidden; background:#FFFFFF; border:1px solid #E3E8E2;
                             border-radius:18px; padding:0.95rem 1.2rem 0.3rem 1.2rem; margin:0.4rem 0 0.8rem 0; gap:0.35rem;
@@ -3065,7 +3081,11 @@ with pest[2]:
                     card = lugar.container(key="tend_cu_card")
                     card.markdown('<div style="font-size:0.74rem;letter-spacing:0.12em;text-transform:uppercase;color:#1B5E20;'
                                   'font-weight:700;margin-bottom:0.3rem">🧮 Tendencia del costo unitario</div>', unsafe_allow_html=True)
-                    k_ = card.columns([0.8, 0.72, 3.0, 2.2], vertical_alignment="bottom")
+                    if not con_grafica:     # vista Tabla: tarjeta baja, en una sola línea
+                        st.markdown("<style>.st-key-tend_cu_card{padding:0.7rem 1.2rem 0.75rem 1.2rem !important;"
+                                    "margin:0.2rem 0 0.5rem 0 !important}</style>", unsafe_allow_html=True)
+                    k_ = card.columns([0.8, 0.72, 3.0, 2.2] if con_grafica else [0.7, 0.7, 1.95, 4.2],
+                                      vertical_alignment="bottom" if con_grafica else "center")
                     n_a = k_[0].selectbox("Años", ["5 años", "8 años", "Todos"], index=0, key="cut_anios")
                     # Meses con casillas: cualquier combinación (año completo, Ene–Oct, un semestre, un solo mes…)
                     for m_ in range(1, 13):
@@ -3197,12 +3217,17 @@ with pest[2]:
                                 v_full = series[anios_t[-2]][-1]
                                 if not pd.isna(v_full) and i_ult < len(sel_m) - 1:
                                     kpis.append(kp(f"{anios_t[-2]} con todos los meses elegidos", f"{din(v_full)} por {uni}"))
-                    card.markdown(f'<div class="tend-tit"><span class="t1">{tit}</span><span class="t2">{sub_t}</span></div>'
-                                  f'<div class="tend-kpis">{"".join(kpis)}</div>', unsafe_allow_html=True)
-                    card.plotly_chart(fig, width="stretch", key="cut_graf", config={"displayModeBar": False})
-                    card.caption(f"La tabla de abajo usa estos mismos años y meses ({res_m}).")
+                    if con_grafica:
+                        card.markdown(f'<div class="tend-tit"><span class="t1">{tit}</span><span class="t2">{sub_t}</span></div>'
+                                      f'<div class="tend-kpis">{"".join(kpis)}</div>', unsafe_allow_html=True)
+                        card.plotly_chart(fig, width="stretch", key="cut_graf", config={"displayModeBar": False})
+                        card.caption(f"La tabla de abajo usa estos mismos años y meses ({res_m}).")
+                    else:
+                        # Vista Tabla: solo el resumen (los KPIs) al lado de los selectores; la gráfica, en 📈 Con gráfica
+                        k_[3].markdown(f'<div class="tend-kpis" style="justify-content:flex-end;margin:0">{"".join(kpis)}</div>',
+                                       unsafe_allow_html=True)
 
-                tarjeta_tendencia_cu(base_tend, slot_tend)
+                tarjeta_tendencia_cu(base_tend, slot_tend, con_grafica=modo_cu == "📈 Con gráfica")
 
                 def agrupar_resto(b, por_c, n=15):
                     """Para leer en una junta: los n de mayor gasto y el resto junto en 'Otras (k)'."""
