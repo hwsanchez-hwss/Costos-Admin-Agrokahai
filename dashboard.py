@@ -2697,16 +2697,19 @@ with pest[2]:
                     border-bottom:1px solid #E3E8E2; box-shadow:0 10px 18px -16px rgba(16,24,40,0.35);
                     padding:0.35rem 0 0.45rem 0; margin-bottom:0.3rem; gap:0.45rem; }
               .st-key-cu_vista_modo [data-testid="stButtonGroup"] { justify-content:flex-end; }
+              /* Los bloques que solo traen estilos no deben dejar huecos entre la tendencia y la tabla */
+              [data-testid="stVerticalBlock"]:has(> [data-testid="stLayoutWrapper"] > .st-key-cab_cu)
+                > [data-testid="stElementContainer"]:has([data-testid="stMarkdownContainer"] > style:only-child) { display:none; }
             </style>""", unsafe_allow_html=True)
             t_izq, t_der = cab_cu.columns([5, 1.7], vertical_alignment="center")
             titulo_pagina("Costo unitario", "gasto ÷ unidades (árboles, kg o sitios sembrados) · debajo de cada valor, "
                                             "con qué se dividió" + calc_txt, t_izq)
             MODOS_CU = ["📋 Tabla", "📈 Con gráfica"]
-            modo_cu = t_der.segmented_control("Vista", MODOS_CU, default=MODOS_CU[0], key="cu_vista_modo",
+            modo_cu = t_der.segmented_control("Vista", MODOS_CU, default=MODOS_CU[1], key="cu_vista_modo",
                                               label_visibility="collapsed",
                                               help="📋 Tabla: la tabla queda justo debajo de los filtros, con el resumen "
                                                    "de la tendencia en una línea. 📈 Con gráfica: agrega la gráfica de "
-                                                   "tendencia arriba de la tabla.") or MODOS_CU[0]
+                                                   "tendencia arriba de la tabla.") or MODOS_CU[1]
             # Recorrido como en una junta: la empresa ya está en el encabezado; aquí se baja
             # CECO → Rubro → Detalle → Descripción (igual que KAHAI). La tabla muestra siempre el SIGUIENTE nivel
             # al último elegido; con todo elegido, una fila por lote. "Ver por lote" abre cualquier nivel por lote.
@@ -3083,7 +3086,13 @@ with pest[2]:
                                   'font-weight:700;margin-bottom:0.3rem">🧮 Tendencia del costo unitario</div>', unsafe_allow_html=True)
                     if not con_grafica:     # vista Tabla: tarjeta baja, en una sola línea
                         st.markdown("<style>.st-key-tend_cu_card{padding:0.7rem 1.2rem 0.75rem 1.2rem !important;"
-                                    "margin:0.2rem 0 0.5rem 0 !important}</style>", unsafe_allow_html=True)
+                                    "margin:0.2rem 0 0.5rem 0 !important}"
+                                    ".st-key-tend_cu_card .tend-kpis{flex-wrap:nowrap !important;gap:0.4rem !important}"
+                                    ".st-key-tend_cu_card .tend-kpi{padding:0.3rem 0.6rem !important;white-space:nowrap}"
+                                    ".st-key-tend_cu_card .tend-kpi .k{font-size:0.6rem !important}"
+                                    ".st-key-tend_cu_card .tend-kpi .v{font-size:0.92rem !important}"
+                                    ".st-key-tend_cu_card .tend-kpi.hero .v{font-size:1rem !important}</style>",
+                                    unsafe_allow_html=True)
                     k_ = card.columns([0.8, 0.72, 3.0, 2.2] if con_grafica else [0.7, 0.7, 1.95, 4.2],
                                       vertical_alignment="bottom" if con_grafica else "center")
                     n_a = k_[0].selectbox("Años", ["5 años", "8 años", "Todos"], index=0, key="cut_anios")
